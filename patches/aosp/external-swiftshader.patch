@@ -1,0 +1,140 @@
+diff --git a/src/Reactor/ExecutableMemory.cpp b/src/Reactor/ExecutableMemory.cpp
+index 3fec84d7..4e6c9f00 100644
+--- a/src/Reactor/ExecutableMemory.cpp
++++ b/src/Reactor/ExecutableMemory.cpp
+@@ -321,6 +321,13 @@ void *allocateMemoryPages(size_t bytes, int permissions, bool need_exec)
+ 	{
+ 		mapping = nullptr;
+ 	}
++#elif defined(__ANDROID__)
++	mapping = mmap(nullptr, length, permissionsToMmapProt(permissions),
++	               MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
++	if(mapping == MAP_FAILED)
++	{
++		mapping = nullptr;
++	}
+ #else
+ 	mapping = allocate(length, pageSize);
+ 	protectMemoryPages(mapping, length, permissions);
+@@ -361,7 +368,7 @@ void deallocateMemoryPages(void *memory, size_t bytes)
+ 	    VirtualProtect(memory, bytes, PAGE_READWRITE, &oldProtection);
+ 	ASSERT(result);
+ 	deallocate(memory);
+-#elif defined(LINUX_ENABLE_NAMED_MMAP) || defined(__APPLE__)
++#elif defined(LINUX_ENABLE_NAMED_MMAP) || defined(__APPLE__) || defined(__ANDROID__)
+ 	size_t pageSize = memoryPageSize();
+ 	size_t length = (bytes + pageSize - 1) & ~(pageSize - 1);
+ 	int result = munmap(memory, length);
+diff --git a/src/Reactor/SubzeroReactor.cpp b/src/Reactor/SubzeroReactor.cpp
+index bc01e01d..553483be 100644
+--- a/src/Reactor/SubzeroReactor.cpp
++++ b/src/Reactor/SubzeroReactor.cpp
+@@ -822,6 +822,27 @@ void VPrintf(const std::vector<Value *> &vals)
+ }
+ #endif  // ENABLE_RR_PRINT
+ 
++#if defined(__arm__) && !defined(__ARM_ARCH_EXT_IDIV__)
++static int32_t duetSignedDivide(int32_t a, int32_t b) {
++	if(b == 0) __builtin_trap();
++	if(a == INT32_MIN && b == -1) return INT32_MIN;
++	return a / b;
++}
++static uint32_t duetUnsignedDivide(uint32_t a, uint32_t b) {
++	if(b == 0) __builtin_trap();
++	return a / b;
++}
++static int32_t duetSignedRemainder(int32_t a, int32_t b) {
++	if(b == 0) __builtin_trap();
++	if(a == INT32_MIN && b == -1) return 0;
++	return a % b;
++}
++static uint32_t duetUnsignedRemainder(uint32_t a, uint32_t b) {
++	if(b == 0) __builtin_trap();
++	return a % b;
++}
++#endif
++
+ Nucleus::Nucleus()
+ {
+ 	::codegenMutex.lock();  // Reactor is currently not thread safe
+@@ -831,7 +852,11 @@ Nucleus::Nucleus()
+ 
+ #if defined(__arm__)
+ 	Flags.setTargetArch(Ice::Target_ARM32);
++#if !defined(__ARM_ARCH_EXT_IDIV__)
++	Flags.setTargetInstructionSet(Ice::ARM32InstructionSet_Neon);
++#else
+ 	Flags.setTargetInstructionSet(Ice::ARM32InstructionSet_HWDivArm);
++#endif
+ #elif defined(__mips__)
+ 	Flags.setTargetArch(Ice::Target_MIPS32);
+ 	Flags.setTargetInstructionSet(Ice::BaseInstructionSet);
+@@ -870,6 +895,16 @@ Nucleus::Nucleus()
+ 		::context = new Ice::GlobalContext(&cout, &cout, &cerr, elfMemory);
+ 		::routine = elfMemory;
+ 	}
++#if defined(__arm__) && !defined(__ARM_ARCH_EXT_IDIV__)
++	::context->setRuntimeHelperFunc(Ice::RuntimeHelper::H_sdiv_i32,
++		::context->getConstantInt32(static_cast<int32_t>(reinterpret_cast<uintptr_t>(&duetSignedDivide))));
++	::context->setRuntimeHelperFunc(Ice::RuntimeHelper::H_udiv_i32,
++		::context->getConstantInt32(static_cast<int32_t>(reinterpret_cast<uintptr_t>(&duetUnsignedDivide))));
++	::context->setRuntimeHelperFunc(Ice::RuntimeHelper::H_srem_i32,
++		::context->getConstantInt32(static_cast<int32_t>(reinterpret_cast<uintptr_t>(&duetSignedRemainder))));
++	::context->setRuntimeHelperFunc(Ice::RuntimeHelper::H_urem_i32,
++		::context->getConstantInt32(static_cast<int32_t>(reinterpret_cast<uintptr_t>(&duetUnsignedRemainder))));
++#endif
+ }
+ 
+ Nucleus::~Nucleus()
+diff --git a/src/Renderer/Renderer.cpp b/src/Renderer/Renderer.cpp
+index de1ab7b9..8482b2fe 100644
+--- a/src/Renderer/Renderer.cpp
++++ b/src/Renderer/Renderer.cpp
+@@ -21,6 +21,22 @@
+ #include "Main/FrameBuffer.hpp"
+ #include "Main/SwiftConfig.hpp"
+ #include "Reactor/Reactor.hpp"
++#if defined(__ANDROID__) && defined(__arm__)
++#include <sched.h>
++#include <sys/resource.h>
++static void duetDropWorkerRealtime() {
++	const int pol = sched_getscheduler(0);
++	if (pol != -1) {
++		const int cls = pol & ~SCHED_RESET_ON_FORK;
++		if (cls == SCHED_FIFO || cls == SCHED_RR) {
++			sched_param normal = {};
++			sched_setscheduler(0, SCHED_OTHER, &normal);
++			if (getpriority(PRIO_PROCESS, 0) < 0)
++				setpriority(PRIO_PROCESS, 0, 0);
++		}
++	}
++}
++#endif
+ #include "Shader/Constants.hpp"
+ #include "Common/MutexLock.hpp"
+ #include "Common/CPUID.hpp"
+@@ -742,6 +758,9 @@ namespace sw
+ 	void Renderer::threadFunction(void *parameters)
+ 	{
+ 		Renderer *renderer = static_cast<Parameters*>(parameters)->renderer;
++#if defined(__ANDROID__) && defined(__arm__)
++		duetDropWorkerRealtime();
++#endif
+ 		int threadIndex = static_cast<Parameters*>(parameters)->threadIndex;
+ 
+ 		if(logPrecision < IEEE)
+diff --git a/third_party/subzero/src/IceGlobalContext.h b/third_party/subzero/src/IceGlobalContext.h
+index 1843fd92..856e38da 100644
+--- a/third_party/subzero/src/IceGlobalContext.h
++++ b/third_party/subzero/src/IceGlobalContext.h
+@@ -266,6 +266,10 @@ public:
+     assert(Result != nullptr && "No such runtime helper function");
+     return Result;
+   }
++  void setRuntimeHelperFunc(RuntimeHelper FuncID, Constant *Address) {
++    assert(FuncID < RuntimeHelper::H_Num && Address != nullptr);
++    RuntimeHelperFunc[static_cast<size_t>(FuncID)] = Address;
++  }
+   GlobalString getGlobalString(const std::string &Name);
+ 
+   /// Return a locked pointer to the registered jump tables.

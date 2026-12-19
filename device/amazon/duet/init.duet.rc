@@ -1,0 +1,79 @@
+# Kindle Oasis (duet) Android 11 init script
+
+on early-init
+    # Skip trademarked Android boot animation and slow single-core server AOT dexopt
+    setprop debug.sf.nobootanimation 1
+    setprop dalvik.vm.systemservercompilerfilter assume-verified
+    setprop sys.kindle.epd.full_refresh_seq 0
+    setprop sys.kindle.epd.active_mode 1
+    setprop sys.kindle.epd.auto_refresh_count 10
+    setprop sys.kindle.epd.dither_mode 1
+    setprop sys.kindle.epd.dark_enhance 0
+    setprop sys.kindle.epd.light_filter 0
+    setprop sys.kindle.epd.anim_filter_ms 0
+
+on fs
+    mount_all /vendor/etc/fstab.duet
+    swapon_all /vendor/etc/fstab.duet
+
+on boot
+    # Frontlight sysfs permissions (single-channel lm3630a_led)
+    chown system system /sys/class/backlight/lm3630a_led/brightness
+    chmod 0664 /sys/class/backlight/lm3630a_led/brightness
+
+    # Accelerometer (BMA222E IIO)
+    chown system system /sys/bus/iio/devices/iio:device0/in_accel_x_raw
+    chown system system /sys/bus/iio/devices/iio:device0/in_accel_y_raw
+    chown system system /sys/bus/iio/devices/iio:device0/in_accel_z_raw
+    chown system system /sys/bus/iio/devices/iio:device0/in_accel_scale
+
+    # Bluetooth UART3 + rfkill (BCM4343W)
+    chown bluetooth net_bt_admin /dev/ttymxc2
+    chmod 0660 /dev/ttymxc2
+    chown bluetooth net_bt_admin /sys/class/rfkill/rfkill0/state
+    chown bluetooth net_bt_admin /sys/class/rfkill/rfkill0/type
+    chmod 0660 /sys/class/rfkill/rfkill0/state
+    chmod 0440 /sys/class/rfkill/rfkill0/type
+
+    # Battery cover (soda) sysfs readable by health@2.1 HAL
+    chmod 0444 /sys/devices/soc0/soda/soda_dock_sts
+    chmod 0444 /sys/devices/soc0/soda/soda_usb_charger_conn
+    chmod 0444 /sys/devices/platform/soda/soda_dock_sts
+    chmod 0444 /sys/devices/platform/soda/soda_usb_charger_conn
+
+    # CPU interactive governor tuning for snappy page turns on single Cortex-A9
+    write /sys/devices/system/cpu/cpu0/cpufreq/scaling_governor interactive
+    chown system system /sys/devices/system/cpu/cpufreq/interactive/boostpulse
+    chmod 0220 /sys/devices/system/cpu/cpufreq/interactive/boostpulse
+    write /sys/devices/system/cpu/cpufreq/interactive/hispeed_freq 996000
+    write /sys/devices/system/cpu/cpufreq/interactive/go_hispeed_load 75
+    write /sys/devices/system/cpu/cpufreq/interactive/target_loads 75
+    write /sys/devices/system/cpu/cpufreq/interactive/min_sample_time 40000
+    write /sys/devices/system/cpu/cpufreq/interactive/timer_rate 20000
+    write /sys/devices/system/cpu/cpufreq/interactive/boostpulse_duration 80000
+
+    # VM / zRAM tuning for 512 MiB RAM
+    write /proc/sys/vm/page-cluster 0
+    write /proc/sys/vm/swappiness 60
+    write /proc/sys/vm/dirty_background_ratio 5
+    write /proc/sys/vm/dirty_ratio 15
+    write /proc/sys/vm/vfs_cache_pressure 120
+
+    # TCP / network responsiveness tuning & disable KSM page-scanning overhead
+    write /proc/sys/net/ipv4/tcp_fastopen 3
+    write /proc/sys/net/ipv4/tcp_sack 1
+    write /proc/sys/net/ipv4/tcp_tw_reuse 1
+    write /proc/sys/net/ipv4/tcp_fin_timeout 15
+    write /proc/sys/net/core/rmem_max 2097152
+    write /proc/sys/net/core/wmem_max 2097152
+    write /sys/kernel/mm/ksm/run 0
+
+on post-fs-data
+    mkdir /data/vendor/wifi 0770 wifi wifi
+    mkdir /data/vendor/wifi/wpa 0770 wifi wifi
+    mkdir /data/vendor/wifi/wpa/sockets 0770 wifi wifi
+    mkdir /data/misc/bluetooth 0770 bluetooth bluetooth
+    setprop vold.post_fs_data_done 1
+
+on property:sys.boot_completed=1
+    exec_background - root root -- /system/bin/sh -c "if [ \"\$(getprop persist.kindle.defaults_v3)\" != 1 ]; then settings put global device_provisioned 1; settings put secure user_setup_complete 1; settings put global window_animation_scale 0.0; settings put global transition_animation_scale 0.0; settings put global animator_duration_scale 0.0; settings put global captive_portal_mode 0; settings put global hide_error_dialogs 1; settings put global policy_control 'immersive.navigation=apps,-com.android.settings'; settings put secure ui_night_mode 1; cmd uimode night no; settings put global device_idle_constants 'inactive_to=15000,sensing_to=0,locating_to=0,location_accuracy=20.0,motion_inactive_to=0,idle_after_inactive_to=30000,idle_pending_to=30000,max_idle_pending_to=60000,idle_to=1800000,max_idle_to=21600000'; ime enable com.android.inputmethod.latin/.LatinIME; ime set com.android.inputmethod.latin/.LatinIME; setprop persist.kindle.defaults_v3 1; fi"

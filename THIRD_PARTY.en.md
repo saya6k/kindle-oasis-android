@@ -1,0 +1,43 @@
+# Third-party components and source offer
+
+Third-party components in this repository and the public release. File-level licensing follows `LICENSE`, `LICENSES/`, and `REUSE.toml`. Korean: [THIRD_PARTY.md](THIRD_PARTY.md).
+
+## Public release (`system.img`, `vendor.img`, `Android11-Duet.sh`, `data.img`)
+
+| Component | Version | License | Source |
+|---|---|---|---|
+| Android Open Source Project (AOSP) | Android 11 (`RSV1.210329.107` / Android 11 based) | Mostly Apache-2.0, per-project NOTICE | https://android.googlesource.com , repo `patches/`, `device/amazon/duet/`, `scripts/` |
+| AOSP Launcher3Go, Browser2 | AOSP 11 | Apache-2.0 | AOSP `packages/apps/Launcher3`, `packages/apps/Browser2` |
+| Android System WebView (Chromium) | LineageOS official ARMv7 `159.0.8154.80` prebuilt | BSD-3-Clause etc., Blink LGPL-2.1 | Chromium 159 / LineageOS `android_external_chromium-webview`; see source offer below |
+| SwiftShader / Subzero | AOSP 11 | Apache-2.0, Subzero NCSA | AOSP `external/swiftshader`, `patches/aosp/external-swiftshader.patch` |
+| KindleKeyboard | This project | Apache-2.0 | `device/amazon/duet/apps/KindleKeyboard/` |
+| Linux kernel (`zImage`) | Linux 4.9.337 + this project's patches | GPL-2.0-only | https://cdn.kernel.org/pub/linux/kernel/v4.x/linux-4.9.337.tar.xz , `patches/kernel/linux-duet-4.9.337.patch`, `config/linux-4.9.337-duet.config` |
+| BusyBox | 1.36.1 (static) | GPL-2.0-only | https://busybox.net/downloads/busybox-1.36.1.tar.bz2 , `config/busybox-1.36.1.config` |
+| musl (statically linked helper) | musl-arm toolchain | MIT | https://musl.libc.org/ |
+| SHA-256 implementation | Brad Conte | Public domain | https://github.com/B-Con/crypto-algorithms (`boot/handoff/sha256.c`) |
+| Handoff module, loader, helper, preinit, EPDC tools | This project | GPL-2.0-only | `boot/`, `scripts/local-a11/` |
+| Boot splash overlay artwork | This project (Roboto rendering) | Apache-2.0 | `scripts/local-a11/byod-splash/aosp-boot-overlay.png`, `aosp-boot-dots.png`; Roboto is Apache-2.0 |
+| Empty data image | Generated from an empty directory by this project | Apache-2.0 | see `docs/BUILD.md` |
+
+### Excluded from the public build
+
+- **Readblio**: PolyForm Strict 1.0.0 (redistribution not allowed), removed
+- **Dropship**: no public redistribution license, removed
+- **EinkBro**: GPLv3, omitted from the public image (install your own legally obtained APK)
+- **Amazon stock splash/fonts/screensavers**, **Broadcom Wi-Fi/BT firmware/NVRAM/HCD**, Wi-Fi credentials, SSH keys, jailbreak tools: not included (BYOD, read from your own device)
+
+## Copyleft components in the image
+
+AOSP images include GPL/LGPL/MPL components; the exact per-file notices are in `/system/etc/NOTICE.xml.gz` (and partition NOTICE files) in the image. Examples: `iptables`, `iproute2`, `e2fsprogs`, `libnl` (LGPL-2.1), `libselinux`, `libcap`, `libexif` (LGPL-2.1), libcore/ART (GPL-2.0 with Classpath Exception), WebView (LGPL-2.1), and the Linux kernel.
+
+## Source offer
+
+Complete corresponding source for GPL/LGPL/MPL components in the public binaries is available for at least 3 years from the release date:
+
+1. **Our modifications**: the matching sources/patches/scripts in this repository (`device/amazon/duet/`, `boot/`, `patches/`, `scripts/`, `config/`).
+2. **Upstream sources**: AOSP 11 at https://android.googlesource.com ; Linux 4.9.337 at kernel.org; BusyBox 1.36.1 at busybox.net; Chromium 159 / LineageOS WebView sources (the full Chromium source is several GB and not stored in this repository; request it via GitHub Issues).
+3. **How to request**: open a GitHub Issue naming the release version and component; we will point you to the exact source locations or arrange an archive.
+
+## BYOD (not in this repository)
+
+Stock KindleOS splash images, fonts, screensaver/settings assets, Broadcom Wi-Fi/Bluetooth firmware/NVRAM/HCD, panel waveform, device MAC/ATAG/storage layout, and jailbreak tools are read at run time from the user's own device or not included.

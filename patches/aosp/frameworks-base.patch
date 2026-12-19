@@ -1,0 +1,2837 @@
+diff --git a/core/java/android/animation/StateListAnimator.java b/core/java/android/animation/StateListAnimator.java
+index b6d6910c..f6c5287a 100644
+--- a/core/java/android/animation/StateListAnimator.java
++++ b/core/java/android/animation/StateListAnimator.java
+@@ -165,7 +165,7 @@ public class StateListAnimator implements Cloneable {
+         final int count = mTuples.size();
+         for (int i = 0; i < count; i++) {
+             final Tuple tuple = mTuples.get(i);
+-            if (StateSet.stateSetMatches(tuple.mSpecs, state)) {
++            if (StateSet.stateSetMatchesForDrawable(tuple.mSpecs, state)) {
+                 match = tuple;
+                 break;
+             }
+@@ -186,6 +186,7 @@ public class StateListAnimator implements Cloneable {
+         match.mAnimator.setTarget(getTarget());
+         mRunningAnimator = match.mAnimator;
+         mRunningAnimator.start();
++        if (!StateSet.PRESS_FEEDBACK) jumpToCurrentState();
+     }
+ 
+     private void cancel() {
+diff --git a/core/java/android/app/DisabledWallpaperManager.java b/core/java/android/app/DisabledWallpaperManager.java
+index 1f323c37..c9dfd73b 100644
+--- a/core/java/android/app/DisabledWallpaperManager.java
++++ b/core/java/android/app/DisabledWallpaperManager.java
+@@ -189,12 +189,12 @@ final class DisabledWallpaperManager extends WallpaperManager {
+ 
+     @Override
+     public int getWallpaperId(int which) {
+-        return unsupported();
++        return -1;
+     }
+ 
+     @Override
+     public int getWallpaperIdForUser(int which, int userId) {
+-        return unsupported();
++        return -1;
+     }
+ 
+     @Override
+@@ -209,7 +209,7 @@ final class DisabledWallpaperManager extends WallpaperManager {
+ 
+     @Override
+     public int setResource(int resid, int which) throws IOException {
+-        return unsupported();
++        return -1;
+     }
+ 
+     @Override
+@@ -220,19 +220,19 @@ final class DisabledWallpaperManager extends WallpaperManager {
+     @Override
+     public int setBitmap(Bitmap fullImage, Rect visibleCropHint, boolean allowBackup)
+             throws IOException {
+-        return unsupported();
++        return -1;
+     }
+ 
+     @Override
+     public int setBitmap(Bitmap fullImage, Rect visibleCropHint, boolean allowBackup, int which)
+             throws IOException {
+-        return unsupported();
++        return -1;
+     }
+ 
+     @Override
+     public int setBitmap(Bitmap fullImage, Rect visibleCropHint, boolean allowBackup, int which,
+             int userId) throws IOException {
+-        return unsupported();
++        return -1;
+     }
+ 
+     @Override
+@@ -243,13 +243,13 @@ final class DisabledWallpaperManager extends WallpaperManager {
+     @Override
+     public int setStream(InputStream bitmapData, Rect visibleCropHint, boolean allowBackup)
+             throws IOException {
+-        return unsupported();
++        return -1;
+     }
+ 
+     @Override
+     public int setStream(InputStream bitmapData, Rect visibleCropHint, boolean allowBackup,
+             int which) throws IOException {
+-        return unsupported();
++        return -1;
+     }
+ 
+     @Override
+@@ -259,12 +259,12 @@ final class DisabledWallpaperManager extends WallpaperManager {
+ 
+     @Override
+     public int getDesiredMinimumWidth() {
+-        return unsupported();
++        return -1;
+     }
+ 
+     @Override
+     public int getDesiredMinimumHeight() {
+-        return unsupported();
++        return -1;
+     }
+ 
+     @Override
+diff --git a/core/java/android/content/res/ColorStateList.java b/core/java/android/content/res/ColorStateList.java
+index f23c802d..0acbdc7f 100644
+--- a/core/java/android/content/res/ColorStateList.java
++++ b/core/java/android/content/res/ColorStateList.java
+@@ -562,7 +562,7 @@ public class ColorStateList extends ComplexColor implements Parcelable {
+         final int setLength = mStateSpecs.length;
+         for (int i = 0; i < setLength; i++) {
+             final int[] stateSpec = mStateSpecs[i];
+-            if (StateSet.stateSetMatches(stateSpec, stateSet)) {
++            if (StateSet.stateSetMatchesForDrawable(stateSpec, stateSet)) {
+                 return mColors[i];
+             }
+         }
+diff --git a/core/java/android/os/Build.java b/core/java/android/os/Build.java
+index b36aeb89..eb795c74 100755
+--- a/core/java/android/os/Build.java
++++ b/core/java/android/os/Build.java
+@@ -1090,6 +1090,9 @@ public class Build {
+         if (IS_ENG) return true;
+ 
+         if (IS_TREBLE_ENABLED) {
++            if (SystemProperties.getBoolean("ro.config.skip_vintf_check", false)) {
++                return true;
++            }
+             // If we can run this code, the device should already pass AVB.
+             // So, we don't need to check AVB here.
+             int result = VintfObject.verifyWithoutAvb();
+diff --git a/core/java/android/util/StateSet.java b/core/java/android/util/StateSet.java
+index 4bbc0f86..3dc7d605 100644
+--- a/core/java/android/util/StateSet.java
++++ b/core/java/android/util/StateSet.java
+@@ -16,6 +16,8 @@
+ 
+ package android.util;
+ 
++import android.os.SystemProperties;
++
+ import com.android.internal.R;
+ 
+ /**
+@@ -36,6 +38,9 @@ import com.android.internal.R;
+  */
+ 
+ public class StateSet {
++    /** @hide */
++    public static final boolean PRESS_FEEDBACK =
++            SystemProperties.getBoolean("ro.kindle.press_feedback", true);
+     /**
+      * The order here is very important to
+      * {@link android.view.View#getDrawableState()}
+@@ -146,6 +151,16 @@ public class StateSet {
+      * @param stateSet an array of {@link android.view.View} states
+      */
+     public static boolean stateSetMatches(int[] stateSpec, int[] stateSet) {
++        return stateSetMatches(stateSpec, stateSet, false);
++    }
++
++    /** @hide */
++    public static boolean stateSetMatchesForDrawable(int[] stateSpec, int[] stateSet) {
++        return stateSetMatches(stateSpec, stateSet, !PRESS_FEEDBACK);
++    }
++
++    private static boolean stateSetMatches(int[] stateSpec, int[] stateSet,
++            boolean ignorePressed) {
+         if (stateSet == null) {
+             return (stateSpec == null || isWildCard(stateSpec));
+         }
+@@ -165,6 +180,10 @@ public class StateSet {
+                 mustMatch = false;
+                 stateSpecState = -stateSpecState;
+             }
++            if (ignorePressed && stateSpecState == R.attr.state_pressed) {
++                if (mustMatch) return false;
++                continue;
++            }
+             boolean found = false;
+             for (int j = 0; j < stateSetSize; j++) {
+                 final int state = stateSet[j];
+diff --git a/core/java/android/view/InsetsController.java b/core/java/android/view/InsetsController.java
+index c383bc7a..159d03bc 100644
+--- a/core/java/android/view/InsetsController.java
++++ b/core/java/android/view/InsetsController.java
+@@ -898,6 +898,11 @@ public class InsetsController implements WindowInsetsController, InsetsAnimation
+             @AnimationType int animationType,
+             @LayoutInsetsDuringAnimation int layoutInsetsDuringAnimation,
+             boolean useInsetsAnimationThread) {
++        // KINDLE_STRIP_BAR_TYPES: status/nav bars are server-controlled and hidden;
++        // never let an app show or animate them.
++        if (android.os.SystemProperties.getBoolean("ro.kindle.immersive_bars", false)) {
++            types &= ~(WindowInsets.Type.statusBars() | WindowInsets.Type.navigationBars());
++        }
+         if ((types & mTypesBeingCancelled) != 0) {
+             throw new IllegalStateException("Cannot start a new insets animation of "
+                     + Type.toString(types)
+diff --git a/core/java/android/view/InsetsSourceConsumer.java b/core/java/android/view/InsetsSourceConsumer.java
+index 700dc66f..b79b740d 100644
+--- a/core/java/android/view/InsetsSourceConsumer.java
++++ b/core/java/android/view/InsetsSourceConsumer.java
+@@ -21,6 +21,8 @@ import static android.view.InsetsController.AnimationType;
+ import static android.view.InsetsController.DEBUG;
+ import static android.view.InsetsState.getDefaultVisibility;
+ import static android.view.InsetsState.toPublicType;
++import static android.view.InsetsState.ITYPE_NAVIGATION_BAR;
++import static android.view.InsetsState.ITYPE_STATUS_BAR;
+ 
+ import static com.android.internal.annotations.VisibleForTesting.Visibility.PACKAGE;
+ 
+@@ -88,7 +90,13 @@ public class InsetsSourceConsumer {
+         mState = state;
+         mTransactionSupplier = transactionSupplier;
+         mController = controller;
+-        mRequestedVisible = getDefaultVisibility(type);
++        mRequestedVisible = kindleForceHidden(type) ? false : getDefaultVisibility(type);
++    }
++
++    // KINDLE_FORCE_HIDDEN_BARS: status/nav bars stay hidden unless the server shows them transiently.
++    private static boolean kindleForceHidden(int type) {
++        return (type == ITYPE_STATUS_BAR || type == ITYPE_NAVIGATION_BAR)
++                && android.os.SystemProperties.getBoolean("ro.kindle.immersive_bars", false);
+     }
+ 
+     /**
+@@ -328,6 +336,9 @@ public class InsetsSourceConsumer {
+      * the moment.
+      */
+     protected void setRequestedVisible(boolean requestedVisible) {
++        if (kindleForceHidden(mType)) {
++            requestedVisible = false;
++        }
+         if (mRequestedVisible != requestedVisible) {
+             mRequestedVisible = requestedVisible;
+             mIsAnimationPending = false;
+diff --git a/core/java/android/view/ThreadedRenderer.java b/core/java/android/view/ThreadedRenderer.java
+index 14a324dc..54001147 100644
+--- a/core/java/android/view/ThreadedRenderer.java
++++ b/core/java/android/view/ThreadedRenderer.java
+@@ -239,7 +239,7 @@ public final class ThreadedRenderer extends HardwareRenderer {
+      *         false otherwise
+      */
+     public static boolean isAvailable() {
+-        return true;
++        return !SystemProperties.getBoolean("ro.config.disable_hwui", false);
+     }
+ 
+     /**
+diff --git a/core/java/android/widget/Editor.java b/core/java/android/widget/Editor.java
+index 07a721f5..308f2414 100644
+--- a/core/java/android/widget/Editor.java
++++ b/core/java/android/widget/Editor.java
+@@ -2707,6 +2707,7 @@ public class Editor {
+      * @return True when the TextView isFocused and has a valid zero-length selection (cursor).
+      */
+     private boolean shouldBlink() {
++        if (!android.util.StateSet.PRESS_FEEDBACK) return false;
+         if (!isCursorVisible() || !mTextView.isFocused()) return false;
+ 
+         final int start = mTextView.getSelectionStart();
+diff --git a/core/java/android/widget/OverScroller.java b/core/java/android/widget/OverScroller.java
+index 1c33d80f..3a8f7a58 100644
+--- a/core/java/android/widget/OverScroller.java
++++ b/core/java/android/widget/OverScroller.java
+@@ -30,6 +30,8 @@ import android.view.animation.Interpolator;
+  * {@link android.widget.Scroller} in most cases.
+  */
+ public class OverScroller {
++    private static final boolean KINDLE_STILL_ANIM =
++            android.os.SystemProperties.getBoolean("ro.kindle.still_animations", false);
+     private int mMode;
+ 
+     private final SplineOverScroller mScrollerX;
+@@ -378,6 +380,7 @@ public class OverScroller {
+      * @param duration Duration of the scroll in milliseconds.
+      */
+     public void startScroll(int startX, int startY, int dx, int dy, int duration) {
++        if (KINDLE_STILL_ANIM) duration = 0;
+         mMode = SCROLL_MODE;
+         mScrollerX.startScroll(startX, dx, duration);
+         mScrollerY.startScroll(startY, dy, duration);
+@@ -438,6 +441,12 @@ public class OverScroller {
+      */
+     public void fling(int startX, int startY, int velocityX, int velocityY,
+             int minX, int maxX, int minY, int maxY, int overX, int overY) {
++        if (KINDLE_STILL_ANIM) {
++            final int x = Math.max(minX, Math.min(startX, maxX));
++            final int y = Math.max(minY, Math.min(startY, maxY));
++            startScroll(startX, startY, x - startX, y - startY, 0);
++            return;
++        }
+         // Continue a scroll or fling in progress
+         if (mFlywheel && !isFinished()) {
+             float oldVelocityX = mScrollerX.mCurrVelocity;
+diff --git a/core/java/android/widget/PopupWindow.java b/core/java/android/widget/PopupWindow.java
+index cc3d7447..b31b0709 100644
+--- a/core/java/android/widget/PopupWindow.java
++++ b/core/java/android/widget/PopupWindow.java
+@@ -2741,5 +2741,11 @@ public class PopupWindow {
+                 return super.onCreateDrawableState(extraSpace);
+             }
+         }
++
++        @Override
++        public void draw(android.graphics.Canvas canvas) {
++            super.draw(canvas);
++            com.android.internal.policy.EinkWindowOutline.draw(this, canvas);
++        }
+     }
+ }
+diff --git a/core/java/android/widget/Scroller.java b/core/java/android/widget/Scroller.java
+index 6ed5b7eb..691306c4 100644
+--- a/core/java/android/widget/Scroller.java
++++ b/core/java/android/widget/Scroller.java
+@@ -61,6 +61,8 @@ import android.view.animation.Interpolator;
+  * }</pre>
+  */
+ public class Scroller  {
++    private static final boolean KINDLE_STILL_ANIM =
++            android.os.SystemProperties.getBoolean("ro.kindle.still_animations", false);
+     @UnsupportedAppUsage
+     private final Interpolator mInterpolator;
+ 
+@@ -391,6 +393,7 @@ public class Scroller  {
+      * @param duration Duration of the scroll in milliseconds.
+      */
+     public void startScroll(int startX, int startY, int dx, int dy, int duration) {
++        if (KINDLE_STILL_ANIM) duration = 0;
+         mMode = SCROLL_MODE;
+         mFinished = false;
+         mDuration = duration;
+@@ -425,6 +428,12 @@ public class Scroller  {
+      */
+     public void fling(int startX, int startY, int velocityX, int velocityY,
+             int minX, int maxX, int minY, int maxY) {
++        if (KINDLE_STILL_ANIM) {
++            final int x = Math.max(minX, Math.min(startX, maxX));
++            final int y = Math.max(minY, Math.min(startY, maxY));
++            startScroll(startX, startY, x - startX, y - startY, 0);
++            return;
++        }
+         // Continue a scroll or fling in progress
+         if (mFlywheel && !mFinished) {
+             float oldVel = getCurrVelocity();
+diff --git a/core/java/android/widget/Switch.java b/core/java/android/widget/Switch.java
+index e1fd7762..80e5cb6e 100644
+--- a/core/java/android/widget/Switch.java
++++ b/core/java/android/widget/Switch.java
+@@ -84,6 +84,8 @@ import com.android.internal.R;
+  * @attr ref android.R.styleable#Switch_track
+  */
+ public class Switch extends CompoundButton {
++    private static final boolean KINDLE_STILL_ANIM =
++            android.os.SystemProperties.getBoolean("ro.kindle.still_animations", false);
+     private static final int THUMB_ANIMATION_DURATION = 250;
+ 
+     private static final int TOUCH_MODE_IDLE = 0;
+@@ -1188,7 +1190,7 @@ public class Switch extends CompoundButton {
+         // recursively with a different value, so load the REAL value...
+         checked = isChecked();
+ 
+-        if (isAttachedToWindow() && isLaidOut()) {
++        if (!KINDLE_STILL_ANIM && isAttachedToWindow() && isLaidOut()) {
+             animateThumbToCheckedState(checked);
+         } else {
+             // Immediately move the thumb to the new position.
+diff --git a/core/java/com/android/internal/policy/DecorView.java b/core/java/com/android/internal/policy/DecorView.java
+index b12c5e9b..52798b7d 100644
+--- a/core/java/com/android/internal/policy/DecorView.java
++++ b/core/java/com/android/internal/policy/DecorView.java
+@@ -808,6 +808,9 @@ public class DecorView extends FrameLayout implements RootViewSurfaceTaker, Wind
+         if (mMenuBackground != null) {
+             mMenuBackground.draw(canvas);
+         }
++        if (EinkWindowOutline.ENABLED && mWindow.isFloating()) {
++            EinkWindowOutline.draw(this, canvas);
++        }
+     }
+ 
+     @Override
+diff --git a/core/java/com/android/internal/policy/EinkWindowOutline.java b/core/java/com/android/internal/policy/EinkWindowOutline.java
+new file mode 100644
+index 00000000..b11d7ad6
+--- /dev/null
++++ b/core/java/com/android/internal/policy/EinkWindowOutline.java
+@@ -0,0 +1,65 @@
++/*
++ * SPDX-License-Identifier: Apache-2.0
++ */
++package com.android.internal.policy;
++
++import android.content.res.Configuration;
++import android.graphics.Canvas;
++import android.graphics.Color;
++import android.graphics.Outline;
++import android.graphics.Paint;
++import android.graphics.Rect;
++import android.graphics.drawable.Drawable;
++import android.os.SystemProperties;
++import android.util.TypedValue;
++import android.view.View;
++
++/**
++ * Crisp 2dp solid outline for floating dialogs and popups on E-Ink panels.
++ * @hide
++ */
++public final class EinkWindowOutline {
++    public static final boolean ENABLED =
++            SystemProperties.getBoolean("ro.kindle.eink_windows", false);
++
++    private static final float WIDTH_DP = 2f;
++
++    private static final ThreadLocal<Outline> sOutline = ThreadLocal.withInitial(Outline::new);
++    private static final ThreadLocal<Paint> sPaint = ThreadLocal.withInitial(() -> {
++        final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
++        paint.setStyle(Paint.Style.STROKE);
++        return paint;
++    });
++
++    private EinkWindowOutline() {}
++
++    public static void draw(View view, Canvas canvas) {
++        if (!ENABLED) return;
++        final Drawable background = view.getBackground();
++        if (background == null) return;
++
++        final Outline outline = sOutline.get();
++        outline.setEmpty();
++        outline.setAlpha(1f);
++        background.getOutline(outline);
++        if (outline.isEmpty() || outline.getAlpha() <= 0f) return;
++
++        final float width = TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_DIP, WIDTH_DP,
++                view.getResources().getDisplayMetrics());
++        final Paint paint = sPaint.get();
++        paint.setStrokeWidth(width);
++        final boolean night = (view.getResources().getConfiguration().uiMode
++                & Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES;
++        paint.setColor(night ? Color.WHITE : Color.BLACK);
++
++        if (outline.mMode == Outline.MODE_ROUND_RECT) {
++            final float half = width / 2f;
++            final Rect rect = outline.mRect;
++            final float radius = Math.max(outline.mRadius - half, 0f);
++            canvas.drawRoundRect(rect.left + half, rect.top + half, rect.right - half,
++                    rect.bottom - half, radius, radius, paint);
++        } else if (outline.mMode == Outline.MODE_PATH && outline.mPath != null) {
++            canvas.drawPath(outline.mPath, paint);
++        }
++    }
++}
+diff --git a/core/res/res/drawable/dialog_background_material.xml b/core/res/res/drawable/dialog_background_material.xml
+index e017d3c8..67b220d2 100644
+--- a/core/res/res/drawable/dialog_background_material.xml
++++ b/core/res/res/drawable/dialog_background_material.xml
+@@ -17,7 +17,8 @@
+ <inset xmlns:android="http://schemas.android.com/apk/res/android"
+     android:inset="16dp">
+     <shape android:shape="rectangle">
+-        <corners android:radius="?attr/dialogCornerRadius" />
++        <corners android:radius="4dp" />
+         <solid android:color="?attr/colorBackground" />
++        <stroke android:width="1dp" android:color="@color/black" />
+     </shape>
+ </inset>
+diff --git a/core/res/res/drawable/popup_background_material.xml b/core/res/res/drawable/popup_background_material.xml
+index 9ad7bfc6..b145529b 100644
+--- a/core/res/res/drawable/popup_background_material.xml
++++ b/core/res/res/drawable/popup_background_material.xml
+@@ -18,8 +18,11 @@
+        android:shape="rectangle">
+ 
+     <corners
+-            android:radius="2dp" />
++            android:radius="4dp" />
+     <solid
+             android:color="?attr/colorPopupBackground" />
++    <stroke
++            android:width="1dp"
++            android:color="@color/black" />
+ 
+ </shape>
+diff --git a/core/res/res/drawable/toast_frame.xml b/core/res/res/drawable/toast_frame.xml
+index d57bd6a5..08459056 100644
+--- a/core/res/res/drawable/toast_frame.xml
++++ b/core/res/res/drawable/toast_frame.xml
+@@ -17,8 +17,8 @@
+ -->
+ <shape xmlns:android="http://schemas.android.com/apk/res/android"
+        android:shape="rectangle">
+-    <!-- background is material_grey_200 with .9 alpha -->
+-    <solid android:color="#E6EEEEEE" />
+-    <corners android:radius="22dp" />
++    <solid android:color="@color/white" />
++    <stroke android:width="1dp" android:color="@color/black" />
++    <corners android:radius="4dp" />
+ </shape>
+ 
+diff --git a/core/res/res/values/colors_material.xml b/core/res/res/values/colors_material.xml
+index d357f010..0f6d4d30 100644
+--- a/core/res/res/values/colors_material.xml
++++ b/core/res/res/values/colors_material.xml
+@@ -20,7 +20,7 @@
+     <color name="foreground_material_light">@color/black</color>
+ 
+     <color name="background_material_dark">@color/material_grey_850</color>
+-    <color name="background_material_light">@color/material_grey_50</color>
++    <color name="background_material_light">@color/white</color>
+     <color name="background_floating_material_dark">@color/material_grey_800</color>
+     <color name="background_floating_material_light">@color/white</color>
+ 
+@@ -39,7 +39,7 @@
+     <color name="tertiary_material_settings">@color/material_blue_grey_700</color>
+     <color name="quaternary_material_settings">@color/material_blue_grey_200</color>
+ 
+-    <color name="accent_material_light">@color/material_deep_teal_500</color>
++    <color name="accent_material_light">@color/black</color>
+     <color name="accent_material_dark">@color/material_deep_teal_200</color>
+ 
+     <color name="button_material_dark">#ff5a595b</color>
+diff --git a/core/res/res/values/themes.xml b/core/res/res/values/themes.xml
+index 6e2995de..707744f1 100644
+--- a/core/res/res/values/themes.xml
++++ b/core/res/res/values/themes.xml
+@@ -51,7 +51,7 @@ please see themes_device_defaults.xml.
+         <item name="disabledAlpha">0.5</item>
+         <item name="primaryContentAlpha">@dimen/primary_content_alpha_material_dark</item>
+         <item name="secondaryContentAlpha">@dimen/secondary_content_alpha_material_dark</item>
+-        <item name="backgroundDimAmount">0.6</item>
++        <item name="backgroundDimAmount">0</item>
+         <item name="colorError">@color/red</item>
+ 
+         <!-- Text styles -->
+diff --git a/core/res/res/values/themes_holo.xml b/core/res/res/values/themes_holo.xml
+index 33832d4e..36c6e88b 100644
+--- a/core/res/res/values/themes_holo.xml
++++ b/core/res/res/values/themes_holo.xml
+@@ -61,7 +61,7 @@ please see themes_device_defaults.xml.
+         <item name="disabledAlpha">0.5</item>
+         <item name="primaryContentAlpha">@dimen/primary_content_alpha_material_dark</item>
+         <item name="secondaryContentAlpha">@dimen/secondary_content_alpha_material_dark</item>
+-        <item name="backgroundDimAmount">0.6</item>
++        <item name="backgroundDimAmount">0</item>
+         <item name="colorError">@color/error_color_material_dark</item>
+ 
+         <!-- Text styles -->
+@@ -429,7 +429,7 @@ please see themes_device_defaults.xml.
+         <item name="disabledAlpha">0.5</item>
+         <item name="primaryContentAlpha">@dimen/primary_content_alpha_material_dark</item>
+         <item name="secondaryContentAlpha">@dimen/secondary_content_alpha_material_dark</item>
+-        <item name="backgroundDimAmount">0.6</item>
++        <item name="backgroundDimAmount">0</item>
+         <item name="colorError">@color/error_color_material_light</item>
+ 
+         <!-- Text styles -->
+diff --git a/core/res/res/values/themes_material.xml b/core/res/res/values/themes_material.xml
+index e516a6cf..0a8ae1fc 100644
+--- a/core/res/res/values/themes_material.xml
++++ b/core/res/res/values/themes_material.xml
+@@ -50,7 +50,7 @@ please see themes_device_defaults.xml.
+         <item name="disabledAlpha">@dimen/disabled_alpha_material_dark</item>
+         <item name="primaryContentAlpha">@dimen/primary_content_alpha_material_dark</item>
+         <item name="secondaryContentAlpha">@dimen/secondary_content_alpha_material_dark</item>
+-        <item name="backgroundDimAmount">0.6</item>
++        <item name="backgroundDimAmount">0</item>
+         <item name="colorError">@color/error_color_material_dark</item>
+         <item name="colorPopupBackground">?attr/colorBackground</item>
+         <item name="colorListDivider">?attr/colorForeground</item>
+@@ -421,7 +421,7 @@ please see themes_device_defaults.xml.
+         <item name="disabledAlpha">@dimen/disabled_alpha_material_light</item>
+         <item name="primaryContentAlpha">@dimen/primary_content_alpha_material_light</item>
+         <item name="secondaryContentAlpha">@dimen/secondary_content_alpha_material_light</item>
+-        <item name="backgroundDimAmount">0.6</item>
++        <item name="backgroundDimAmount">0</item>
+         <item name="colorError">@color/error_color_material_light</item>
+         <item name="colorPopupBackground">?attr/colorBackground</item>
+         <item name="colorListDivider">?attr/colorForeground</item>
+diff --git a/graphics/java/android/graphics/drawable/AnimatedStateListDrawable.java b/graphics/java/android/graphics/drawable/AnimatedStateListDrawable.java
+index 06159d8a..a4162a42 100644
+--- a/graphics/java/android/graphics/drawable/AnimatedStateListDrawable.java
++++ b/graphics/java/android/graphics/drawable/AnimatedStateListDrawable.java
+@@ -146,7 +146,9 @@ public class AnimatedStateListDrawable extends StateListDrawable {
+         // valid transition to it or jump directly there.
+         final int targetIndex = mState.indexOfKeyframe(stateSet);
+         boolean changed = targetIndex != getCurrentIndex()
+-                && (selectTransition(targetIndex) || selectDrawable(targetIndex));
++                && ((StateSet.PRESS_FEEDBACK && selectTransition(targetIndex))
++                        || selectDrawable(targetIndex));
++        if (!StateSet.PRESS_FEEDBACK) jumpToCurrentState();
+ 
+         // We need to propagate the state change to the current drawable, but
+         // we can't call StateListDrawable.onStateChange() without changing the
+diff --git a/graphics/java/android/graphics/drawable/AnimatedVectorDrawable.java b/graphics/java/android/graphics/drawable/AnimatedVectorDrawable.java
+index 9fb72cf0..dfab1fcd 100644
+--- a/graphics/java/android/graphics/drawable/AnimatedVectorDrawable.java
++++ b/graphics/java/android/graphics/drawable/AnimatedVectorDrawable.java
+@@ -918,8 +918,12 @@ public class AnimatedVectorDrawable extends Drawable implements Animatable2 {
+         mAnimatorSet.reset();
+     }
+ 
++    private static final boolean KINDLE_STILL_ANIM =
++            android.os.SystemProperties.getBoolean("ro.kindle.still_animations", false);
++
+     @Override
+     public void start() {
++        if (KINDLE_STILL_ANIM) return;
+         ensureAnimatorSet();
+         if (DBG_ANIMATION_VECTOR_DRAWABLE) {
+             Log.w(LOGTAG, "calling start on AVD: " +
+diff --git a/graphics/java/android/graphics/drawable/AnimationDrawable.java b/graphics/java/android/graphics/drawable/AnimationDrawable.java
+index 8c3fa441..3bb95655 100644
+--- a/graphics/java/android/graphics/drawable/AnimationDrawable.java
++++ b/graphics/java/android/graphics/drawable/AnimationDrawable.java
+@@ -150,8 +150,24 @@ public class AnimationDrawable extends DrawableContainer implements Runnable, An
+      * @see #isRunning()
+      * @see #stop()
+      */
++    private static final boolean KINDLE_STILL_ANIM =
++            android.os.SystemProperties.getBoolean("ro.kindle.still_animations", false);
++
++    private boolean kindleSlowEnough() {
++        final int frames = mAnimationState.getChildCount();
++        if (frames < 2) return false;
++        for (int i = 0; i < frames; i++) {
++            if (mAnimationState.mDurations[i] < 400) return false;
++        }
++        return true;
++    }
++
+     @Override
+     public void start() {
++        if (KINDLE_STILL_ANIM && !kindleSlowEnough()) {
++            setFrame(0, false, false);
++            return;
++        }
+         mAnimating = true;
+ 
+         if (!isRunning()) {
+diff --git a/graphics/java/android/graphics/drawable/RippleDrawable.java b/graphics/java/android/graphics/drawable/RippleDrawable.java
+index e5e4d452..f83b0f31 100644
+--- a/graphics/java/android/graphics/drawable/RippleDrawable.java
++++ b/graphics/java/android/graphics/drawable/RippleDrawable.java
+@@ -248,6 +248,10 @@ public class RippleDrawable extends LayerDrawable {
+     @Override
+     protected boolean onStateChange(int[] stateSet) {
+         final boolean changed = super.onStateChange(stateSet);
++        if (!android.util.StateSet.PRESS_FEEDBACK) {
++            clearHotspots();
++            return changed;
++        }
+ 
+         boolean enabled = false;
+         boolean pressed = false;
+diff --git a/graphics/java/android/graphics/drawable/StateListDrawable.java b/graphics/java/android/graphics/drawable/StateListDrawable.java
+index 2920acbe..48a5be33 100644
+--- a/graphics/java/android/graphics/drawable/StateListDrawable.java
++++ b/graphics/java/android/graphics/drawable/StateListDrawable.java
+@@ -111,7 +111,9 @@ public class StateListDrawable extends DrawableContainer {
+             idx = mStateListState.indexOfStateSet(StateSet.WILD_CARD);
+         }
+ 
+-        return selectDrawable(idx) || changed;
++        final boolean selected = selectDrawable(idx);
++        if (!StateSet.PRESS_FEEDBACK) jumpToCurrentState();
++        return selected || changed;
+     }
+ 
+     @Override
+@@ -344,7 +346,7 @@ public class StateListDrawable extends DrawableContainer {
+             final int[][] stateSets = mStateSets;
+             final int N = getChildCount();
+             for (int i = 0; i < N; i++) {
+-                if (StateSet.stateSetMatches(stateSets[i], stateSet)) {
++                if (StateSet.stateSetMatchesForDrawable(stateSets[i], stateSet)) {
+                     return i;
+                 }
+             }
+diff --git a/libs/androidfw/ZipFileRO.cpp b/libs/androidfw/ZipFileRO.cpp
+index e77ac3df..b8d4ab51 100644
+--- a/libs/androidfw/ZipFileRO.cpp
++++ b/libs/androidfw/ZipFileRO.cpp
+@@ -194,10 +194,10 @@ int ZipFileRO::getEntryFileName(ZipEntryRO entry, char* buffer, size_t bufLen)
+     const
+ {
+     const _ZipEntryRO* zipEntry = reinterpret_cast<_ZipEntryRO*>(entry);
+-    const uint16_t requiredSize = zipEntry->name.length() + 1;
++    const size_t requiredSize = zipEntry->name.length() + 1;
+ 
+     if (bufLen < requiredSize) {
+-        ALOGW("Buffer too short, requires %d bytes for entry name", requiredSize);
++        ALOGW("Buffer too short, requires %zu bytes for entry name", requiredSize);
+         return requiredSize;
+     }
+ 
+diff --git a/media/jni/android_media_MediaCodecList.cpp b/media/jni/android_media_MediaCodecList.cpp
+index 307d80dc..d68975dc 100644
+--- a/media/jni/android_media_MediaCodecList.cpp
++++ b/media/jni/android_media_MediaCodecList.cpp
+@@ -70,6 +70,7 @@ public:
+ 
+     JavaMediaCodecListWrapper(sp<IMediaCodecList> mcl)
+             : mCodecList(mcl) {
++        if (mcl == nullptr) return;
+         size_t numCodecs = mcl->countCodecs();
+         for (size_t ix = 0; ix < numCodecs; ++ix) {
+             sp<MediaCodecInfo> info = mcl->getCodecInfo(ix);
+@@ -97,14 +98,12 @@ private:
+ static std::mutex sMutex;
+ static std::unique_ptr<JavaMediaCodecListWrapper> sListWrapper;
+ 
+-static const JavaMediaCodecListWrapper *getCodecList(JNIEnv *env) {
++static const JavaMediaCodecListWrapper *getCodecList(JNIEnv * /* env */) {
+     std::lock_guard<std::mutex> lock(sMutex);
+     if (sListWrapper == nullptr) {
+         sp<IMediaCodecList> mcl = MediaCodecList::getInstance();
+         if (mcl == NULL) {
+-            // This should never happen unless something is really wrong
+-            jniThrowException(
+-                        env, "java/lang/RuntimeException", "cannot get MediaCodecList");
++            // Kindle Oasis: no mediacodec HAL; return empty list cleanly
+         }
+ 
+         sListWrapper.reset(new JavaMediaCodecListWrapper(mcl));
+@@ -344,6 +343,7 @@ static jobject android_media_MediaCodecList_getGlobalSettings(JNIEnv *env, jobje
+         return NULL;
+     }
+ 
++    if (mcl->getCodecList() == nullptr) return NULL;
+     const sp<AMessage> settings = mcl->getCodecList()->getGlobalSettings();
+     if (settings == NULL) {
+         jniThrowException(env, "java/lang/RuntimeException", "cannot get global settings");
+diff --git a/packages/SystemUI/AndroidManifest.xml b/packages/SystemUI/AndroidManifest.xml
+index 9aaf3fd6..46b49d0d 100644
+--- a/packages/SystemUI/AndroidManifest.xml
++++ b/packages/SystemUI/AndroidManifest.xml
+@@ -41,6 +41,7 @@
+     <uses-permission android:name="android.permission.INJECT_EVENTS" />
+     <uses-permission android:name="android.permission.DUMP" />
+     <uses-permission android:name="android.permission.WRITE_SETTINGS" />
++    <uses-permission android:name="android.permission.SHUTDOWN" />
+     <uses-permission android:name="android.permission.READ_DEVICE_CONFIG" />
+ 
+     <uses-permission android:name="android.permission.STATUS_BAR_SERVICE" />
+@@ -774,6 +775,17 @@
+             android:grantUriPermissions="true">
+         </provider>
+ 
++        <activity
++            android:name=".duet.DuetQuickPanelActivity"
++            android:label="@string/duet_quick_panel_title"
++            android:exported="true"
++            android:permission="android.permission.STATUS_BAR_SERVICE"
++            android:launchMode="singleTask"
++            android:taskAffinity="com.android.systemui.duet.quickpanel"
++            android:noHistory="true"
++            android:excludeFromRecents="true"
++            android:theme="@style/Theme.SystemUI.DuetQuickPanel" />
++
+         <receiver
+             android:name=".statusbar.KeyboardShortcutsReceiver">
+             <intent-filter>
+diff --git a/packages/SystemUI/res/drawable/duet_ic_quick.xml b/packages/SystemUI/res/drawable/duet_ic_quick.xml
+new file mode 100644
+index 00000000..fc8b3694
+--- /dev/null
++++ b/packages/SystemUI/res/drawable/duet_ic_quick.xml
+@@ -0,0 +1,10 @@
++<?xml version="1.0" encoding="utf-8"?>
++<vector xmlns:android="http://schemas.android.com/apk/res/android"
++    android:width="24dp"
++    android:height="24dp"
++    android:viewportWidth="24"
++    android:viewportHeight="24">
++    <path
++        android:fillColor="#FF000000"
++        android:pathData="M4,4h7v7H4z M13,4h7v7h-7z M4,13h7v7H4z M13,13h7v7h-7z" />
++</vector>
+diff --git a/packages/SystemUI/res/drawable/duet_ic_refresh.xml b/packages/SystemUI/res/drawable/duet_ic_refresh.xml
+new file mode 100644
+index 00000000..740aedfb
+--- /dev/null
++++ b/packages/SystemUI/res/drawable/duet_ic_refresh.xml
+@@ -0,0 +1,10 @@
++<?xml version="1.0" encoding="utf-8"?>
++<vector xmlns:android="http://schemas.android.com/apk/res/android"
++    android:width="24dp"
++    android:height="24dp"
++    android:viewportWidth="24"
++    android:viewportHeight="24">
++    <path
++        android:fillColor="#FF000000"
++        android:pathData="M17.65,6.35A7.958,7.958 0,0 0,12 4c-4.42,0 -7.99,3.58 -7.99,8s3.57,8 7.99,8c3.73,0 6.84,-2.55 7.73,-6h-2.08A5.99,5.99 0,0 1,12 18c-3.31,0 -6,-2.69 -6,-6s2.69,-6 6,-6c1.66,0 3.14,0.69 4.22,1.78L13,11h7V4l-2.35,2.35z" />
++</vector>
+diff --git a/packages/SystemUI/res/drawable/duet_ic_rotate.xml b/packages/SystemUI/res/drawable/duet_ic_rotate.xml
+new file mode 100644
+index 00000000..67c2f4fa
+--- /dev/null
++++ b/packages/SystemUI/res/drawable/duet_ic_rotate.xml
+@@ -0,0 +1,10 @@
++<?xml version="1.0" encoding="utf-8"?>
++<vector xmlns:android="http://schemas.android.com/apk/res/android"
++    android:width="24dp"
++    android:height="24dp"
++    android:viewportWidth="24"
++    android:viewportHeight="24">
++    <path
++        android:fillColor="#FF000000"
++        android:pathData="M16.48,2.52c3.27,1.55 5.61,4.72 5.97,8.48h1.5C23.44,4.84 18.29,0 12,0l-0.66,0.03 3.81,3.81 1.33,-1.32zM7.52,21.48C4.25,19.94 1.91,16.76 1.55,13H0.05C0.56,19.16 5.71,24 12,24l0.66,-0.03 -3.81,-3.81 -1.33,1.32zM14,6H10C8.9,6 8,6.9 8,8v8c0,1.1 0.9,2 2,2h4c1.1,0 2,-0.9 2,-2V8c0,-1.1 -0.9,-2 -2,-2zM14,16h-4V8h4v8z" />
++</vector>
+diff --git a/packages/SystemUI/res/drawable/duet_quick_cell_off.xml b/packages/SystemUI/res/drawable/duet_quick_cell_off.xml
+new file mode 100644
+index 00000000..163247c9
+--- /dev/null
++++ b/packages/SystemUI/res/drawable/duet_quick_cell_off.xml
+@@ -0,0 +1,5 @@
++<?xml version="1.0" encoding="utf-8"?>
++<shape xmlns:android="http://schemas.android.com/apk/res/android">
++    <solid android:color="#FFFFFFFF" />
++    <stroke android:width="1dp" android:color="#FF000000" />
++</shape>
+diff --git a/packages/SystemUI/res/drawable/duet_quick_cell_on.xml b/packages/SystemUI/res/drawable/duet_quick_cell_on.xml
+new file mode 100644
+index 00000000..6f3aa8a2
+--- /dev/null
++++ b/packages/SystemUI/res/drawable/duet_quick_cell_on.xml
+@@ -0,0 +1,5 @@
++<?xml version="1.0" encoding="utf-8"?>
++<shape xmlns:android="http://schemas.android.com/apk/res/android">
++    <solid android:color="#FF000000" />
++    <stroke android:width="1dp" android:color="#FF000000" />
++</shape>
+diff --git a/packages/SystemUI/res/drawable/duet_quick_panel_bg.xml b/packages/SystemUI/res/drawable/duet_quick_panel_bg.xml
+new file mode 100644
+index 00000000..841d2585
+--- /dev/null
++++ b/packages/SystemUI/res/drawable/duet_quick_panel_bg.xml
+@@ -0,0 +1,5 @@
++<?xml version="1.0" encoding="utf-8"?>
++<shape xmlns:android="http://schemas.android.com/apk/res/android">
++    <solid android:color="#FFFFFFFF" />
++    <stroke android:width="2dp" android:color="#FF000000" />
++</shape>
+diff --git a/packages/SystemUI/res/drawable/duet_seekbar_progress.xml b/packages/SystemUI/res/drawable/duet_seekbar_progress.xml
+new file mode 100644
+index 00000000..8bbdba1e
+--- /dev/null
++++ b/packages/SystemUI/res/drawable/duet_seekbar_progress.xml
+@@ -0,0 +1,18 @@
++<?xml version="1.0" encoding="utf-8"?>
++<layer-list xmlns:android="http://schemas.android.com/apk/res/android">
++    <item android:id="@android:id/background" android:gravity="center_vertical">
++        <shape android:shape="rectangle">
++            <size android:height="8dp" />
++            <solid android:color="#FFFFFFFF" />
++            <stroke android:width="1dp" android:color="#FF000000" />
++        </shape>
++    </item>
++    <item android:id="@android:id/progress" android:gravity="center_vertical">
++        <clip>
++            <shape android:shape="rectangle">
++                <size android:height="8dp" />
++                <solid android:color="#FF000000" />
++            </shape>
++        </clip>
++    </item>
++</layer-list>
+diff --git a/packages/SystemUI/res/drawable/duet_seekbar_thumb.xml b/packages/SystemUI/res/drawable/duet_seekbar_thumb.xml
+new file mode 100644
+index 00000000..e747dabf
+--- /dev/null
++++ b/packages/SystemUI/res/drawable/duet_seekbar_thumb.xml
+@@ -0,0 +1,7 @@
++<?xml version="1.0" encoding="utf-8"?>
++<shape xmlns:android="http://schemas.android.com/apk/res/android"
++    android:shape="rectangle">
++    <size android:width="20dp" android:height="32dp" />
++    <solid android:color="#FFFFFFFF" />
++    <stroke android:width="2dp" android:color="#FF000000" />
++</shape>
+diff --git a/packages/SystemUI/res/layout/duet_nav_quick.xml b/packages/SystemUI/res/layout/duet_nav_quick.xml
+new file mode 100644
+index 00000000..84efe50f
+--- /dev/null
++++ b/packages/SystemUI/res/layout/duet_nav_quick.xml
+@@ -0,0 +1,11 @@
++<?xml version="1.0" encoding="utf-8"?>
++<ImageView xmlns:android="http://schemas.android.com/apk/res/android"
++    android:id="@+id/duet_quick"
++    android:layout_width="@dimen/navigation_key_width"
++    android:layout_height="match_parent"
++    android:layout_weight="0"
++    android:scaleType="center"
++    android:src="@drawable/duet_ic_quick"
++    android:contentDescription="@string/duet_quick_panel_title"
++    android:paddingStart="@dimen/navigation_key_padding"
++    android:paddingEnd="@dimen/navigation_key_padding" />
+diff --git a/packages/SystemUI/res/layout/duet_nav_refresh.xml b/packages/SystemUI/res/layout/duet_nav_refresh.xml
+new file mode 100644
+index 00000000..bfcd3861
+--- /dev/null
++++ b/packages/SystemUI/res/layout/duet_nav_refresh.xml
+@@ -0,0 +1,11 @@
++<?xml version="1.0" encoding="utf-8"?>
++<ImageView xmlns:android="http://schemas.android.com/apk/res/android"
++    android:id="@+id/duet_refresh"
++    android:layout_width="@dimen/navigation_key_width"
++    android:layout_height="match_parent"
++    android:layout_weight="0"
++    android:scaleType="center"
++    android:src="@drawable/duet_ic_refresh"
++    android:contentDescription="@string/duet_quick_refresh"
++    android:paddingStart="@dimen/navigation_key_padding"
++    android:paddingEnd="@dimen/navigation_key_padding" />
+diff --git a/packages/SystemUI/res/layout/duet_quick_panel.xml b/packages/SystemUI/res/layout/duet_quick_panel.xml
+new file mode 100644
+index 00000000..1866c9a7
+--- /dev/null
++++ b/packages/SystemUI/res/layout/duet_quick_panel.xml
+@@ -0,0 +1,238 @@
++<?xml version="1.0" encoding="utf-8"?>
++<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
++    android:layout_width="match_parent"
++    android:layout_height="wrap_content"
++    android:orientation="vertical"
++    android:background="#FFFFFFFF"
++    android:padding="12dp">
++
++    <LinearLayout
++        android:layout_width="match_parent"
++        android:layout_height="40dp"
++        android:gravity="center_vertical"
++        android:orientation="horizontal">
++        <TextView
++            android:layout_width="wrap_content"
++            android:layout_height="wrap_content"
++            android:paddingStart="4dp"
++            android:text="@string/duet_quick_panel_title"
++            android:textColor="#FF000000"
++            android:textSize="17sp"
++            android:textStyle="bold" />
++        <TextView
++            android:id="@+id/duet_quick_battery"
++            android:layout_width="0dp"
++            android:layout_height="wrap_content"
++            android:layout_weight="1"
++            android:gravity="end"
++            android:paddingEnd="8dp"
++            android:textColor="#FF000000"
++            android:textSize="13sp" />
++        <TextView
++            android:id="@+id/duet_quick_close"
++            android:layout_width="40dp"
++            android:layout_height="40dp"
++            android:contentDescription="@string/duet_quick_close"
++            android:gravity="center"
++            android:text="×"
++            android:textColor="#FF000000"
++            android:textSize="26sp" />
++    </LinearLayout>
++
++    <View
++        android:layout_width="match_parent"
++        android:layout_height="1dp"
++        android:layout_marginTop="4dp"
++        android:layout_marginBottom="8dp"
++        android:background="#FF000000" />
++
++    <!-- Row 1: Wi-Fi, Bluetooth, Auto-rotate -->
++    <LinearLayout
++        android:layout_width="match_parent"
++        android:layout_height="wrap_content"
++        android:baselineAligned="false"
++        android:orientation="horizontal">
++
++        <LinearLayout
++            android:id="@+id/duet_quick_wifi"
++            style="@style/DuetQuickCell">
++            <ImageView
++                android:id="@+id/duet_quick_wifi_icon"
++                style="@style/DuetQuickIcon"
++                android:src="@drawable/ic_qs_wifi_0" />
++            <TextView
++                android:id="@+id/duet_quick_wifi_label"
++                style="@style/DuetQuickLabel"
++                android:text="@string/duet_quick_wifi" />
++        </LinearLayout>
++
++        <LinearLayout
++            android:id="@+id/duet_quick_bt"
++            style="@style/DuetQuickCell">
++            <ImageView
++                android:id="@+id/duet_quick_bt_icon"
++                style="@style/DuetQuickIcon"
++                android:src="@drawable/ic_qs_bluetooth_on" />
++            <TextView
++                android:id="@+id/duet_quick_bt_label"
++                style="@style/DuetQuickLabel"
++                android:text="@string/duet_quick_bluetooth" />
++        </LinearLayout>
++
++        <LinearLayout
++            android:id="@+id/duet_quick_rotate"
++            style="@style/DuetQuickCell">
++            <ImageView
++                android:id="@+id/duet_quick_rotate_icon"
++                style="@style/DuetQuickIcon"
++                android:src="@drawable/duet_ic_rotate" />
++            <TextView
++                android:id="@+id/duet_quick_rotate_label"
++                style="@style/DuetQuickLabel"
++                android:text="@string/duet_quick_rotate" />
++        </LinearLayout>
++    </LinearLayout>
++
++    <!-- Row 2: Refresh (GC16), Settings, Power -->
++    <LinearLayout
++        android:layout_width="match_parent"
++        android:layout_height="wrap_content"
++        android:baselineAligned="false"
++        android:orientation="horizontal">
++
++        <LinearLayout
++            android:id="@+id/duet_quick_refresh"
++            style="@style/DuetQuickCell">
++            <ImageView
++                style="@style/DuetQuickIcon"
++                android:tint="#FF000000"
++                android:src="@drawable/duet_ic_refresh" />
++            <TextView
++                style="@style/DuetQuickLabel"
++                android:text="@string/duet_quick_refresh" />
++        </LinearLayout>
++
++        <LinearLayout
++            android:id="@+id/duet_quick_settings"
++            style="@style/DuetQuickCell">
++            <ImageView
++                style="@style/DuetQuickIcon"
++                android:tint="#FF000000"
++                android:src="@drawable/ic_settings" />
++            <TextView
++                style="@style/DuetQuickLabel"
++                android:text="@string/duet_quick_settings" />
++        </LinearLayout>
++
++        <LinearLayout
++            android:id="@+id/duet_quick_power"
++            style="@style/DuetQuickCell">
++            <ImageView
++                style="@style/DuetQuickIcon"
++                android:tint="#FF000000"
++                android:src="@drawable/ic_settings_power" />
++            <TextView
++                style="@style/DuetQuickLabel"
++                android:text="@string/duet_quick_power" />
++        </LinearLayout>
++    </LinearLayout>
++
++    <!-- Quick E-Ink Refresh Mode selector (Clear / Balanced / Fast) -->
++    <LinearLayout
++        android:layout_width="match_parent"
++        android:layout_height="42dp"
++        android:layout_marginTop="8dp"
++        android:orientation="horizontal">
++        <TextView
++            android:id="@+id/duet_mode_clear"
++            android:layout_width="0dp"
++            android:layout_height="match_parent"
++            android:layout_weight="1"
++            android:layout_margin="2dp"
++            android:background="@drawable/duet_quick_cell_off"
++            android:gravity="center"
++            android:text="@string/duet_mode_clear"
++            android:textColor="#FF000000"
++            android:textSize="13sp"
++            android:textStyle="bold" />
++        <TextView
++            android:id="@+id/duet_mode_balanced"
++            android:layout_width="0dp"
++            android:layout_height="match_parent"
++            android:layout_weight="1"
++            android:layout_margin="2dp"
++            android:background="@drawable/duet_quick_cell_off"
++            android:gravity="center"
++            android:text="@string/duet_mode_balanced"
++            android:textColor="#FF000000"
++            android:textSize="13sp"
++            android:textStyle="bold" />
++        <TextView
++            android:id="@+id/duet_mode_fast"
++            android:layout_width="0dp"
++            android:layout_height="match_parent"
++            android:layout_weight="1"
++            android:layout_margin="2dp"
++            android:background="@drawable/duet_quick_cell_off"
++            android:gravity="center"
++            android:text="@string/duet_mode_fast"
++            android:textColor="#FF000000"
++            android:textSize="13sp"
++            android:textStyle="bold" />
++    </LinearLayout>
++
++    <!-- Single-channel frontlight control -->
++    <TextView
++        android:id="@+id/duet_quick_light_value"
++        android:layout_width="match_parent"
++        android:layout_height="wrap_content"
++        android:layout_marginTop="10dp"
++        android:paddingStart="4dp"
++        android:textColor="#FF000000"
++        android:textSize="14sp"
++        android:textStyle="bold" />
++
++    <LinearLayout
++        android:layout_width="match_parent"
++        android:layout_height="52dp"
++        android:layout_marginTop="4dp"
++        android:gravity="center_vertical"
++        android:orientation="horizontal">
++        <TextView
++            android:id="@+id/duet_quick_light_down"
++            style="@style/DuetQuickStep"
++            android:contentDescription="@string/duet_quick_light_down"
++            android:text="−" />
++        <SeekBar
++            android:id="@+id/duet_quick_light"
++            android:layout_width="0dp"
++            android:layout_height="44dp"
++            android:layout_weight="1"
++            android:layout_marginStart="8dp"
++            android:layout_marginEnd="8dp"
++            android:progressDrawable="@drawable/duet_seekbar_progress"
++            android:thumb="@drawable/duet_seekbar_thumb"
++            android:splitTrack="false"
++            android:contentDescription="@string/duet_quick_light" />
++        <TextView
++            android:id="@+id/duet_quick_light_up"
++            style="@style/DuetQuickStep"
++            android:contentDescription="@string/duet_quick_light_up"
++            android:text="+" />
++    </LinearLayout>
++
++    <!-- nav auto-hide toggle removed: bars always hidden, swipe from bottom to reveal -->
++
++    <!-- Flat Notifications access row -->
++    <TextView
++        android:id="@+id/duet_quick_notifications"
++        android:layout_width="match_parent"
++        android:layout_height="44dp"
++        android:layout_marginTop="8dp"
++        android:background="@drawable/duet_quick_cell_off"
++        android:gravity="center"
++        android:text="@string/duet_quick_notifications"
++        android:textColor="#FF000000"
++        android:textSize="14sp"
++        android:textStyle="bold" />
++</LinearLayout>
+diff --git a/packages/SystemUI/res/values-ko/duet_strings.xml b/packages/SystemUI/res/values-ko/duet_strings.xml
+new file mode 100644
+index 00000000..323cb265
+--- /dev/null
++++ b/packages/SystemUI/res/values-ko/duet_strings.xml
+@@ -0,0 +1,21 @@
++<?xml version="1.0" encoding="utf-8"?>
++<resources>
++    <string name="duet_quick_panel_title">빠른 설정</string>
++    <string name="duet_quick_close">닫기</string>
++    <string name="duet_quick_wifi">Wi-Fi</string>
++    <string name="duet_quick_bluetooth">블루투스</string>
++    <string name="duet_quick_rotate">화면 회전</string>
++    <string name="duet_quick_refresh">새로고침</string>
++    <string name="duet_quick_settings">설정</string>
++    <string name="duet_quick_power">전원</string>
++    <string name="duet_quick_notifications">알림 보기</string>
++    <string name="duet_quick_light">프론트라이트</string>
++    <string name="duet_quick_light_down">어둡게</string>
++    <string name="duet_quick_light_up">밝게</string>
++    <string name="duet_quick_light_value">프론트라이트: %1$d / %2$d</string>
++    <string name="duet_quick_battery_cover">본체 %1$d%% · 커버 %2$d%%</string>
++    <string name="duet_quick_battery_only">본체 %1$d%%</string>
++    <string name="duet_mode_clear">선명</string>
++    <string name="duet_mode_balanced">일반</string>
++    <string name="duet_mode_fast">빠름</string>
++</resources>
+diff --git a/packages/SystemUI/res/values/config.xml b/packages/SystemUI/res/values/config.xml
+index 848cdb1e..c8d732e2 100644
+--- a/packages/SystemUI/res/values/config.xml
++++ b/packages/SystemUI/res/values/config.xml
+@@ -317,6 +317,10 @@
+     </string-array>
+ 
+     <!-- Nav bar button default ordering/layout -->
++    <bool name="config_gradientColors">true</bool>
++    <bool name="config_opaqueSystemBars">false</bool>
++    <bool name="config_quickSettingsOnFirstPull">false</bool>
++
+     <string name="config_navBarLayout" translatable="false">left[.5W],back[1WC];home;recent[1WC],right[.5W]</string>
+     <string name="config_navBarLayoutQuickstep" translatable="false">back[1.7WC];home;contextual[1.7WC]</string>
+     <string name="config_navBarLayoutHandle" translatable="false">back[40AC];home_handle;ime_switcher[40AC]</string>
+diff --git a/packages/SystemUI/res/values/duet_strings.xml b/packages/SystemUI/res/values/duet_strings.xml
+new file mode 100644
+index 00000000..eb2b71cb
+--- /dev/null
++++ b/packages/SystemUI/res/values/duet_strings.xml
+@@ -0,0 +1,21 @@
++<?xml version="1.0" encoding="utf-8"?>
++<resources>
++    <string name="duet_quick_panel_title">Quick Settings</string>
++    <string name="duet_quick_close">Close</string>
++    <string name="duet_quick_wifi">Wi-Fi</string>
++    <string name="duet_quick_bluetooth">Bluetooth</string>
++    <string name="duet_quick_rotate">Auto-rotate</string>
++    <string name="duet_quick_refresh">Refresh</string>
++    <string name="duet_quick_settings">Settings</string>
++    <string name="duet_quick_power">Power</string>
++    <string name="duet_quick_notifications">Notifications</string>
++    <string name="duet_quick_light">Front light</string>
++    <string name="duet_quick_light_down">Dimmer</string>
++    <string name="duet_quick_light_up">Brighter</string>
++    <string name="duet_quick_light_value">Front light: %1$d / %2$d</string>
++    <string name="duet_quick_battery_cover">Kindle %1$d%% · Cover %2$d%%</string>
++    <string name="duet_quick_battery_only">Kindle %1$d%%</string>
++    <string name="duet_mode_clear">Clear</string>
++    <string name="duet_mode_balanced">Normal</string>
++    <string name="duet_mode_fast">Fast</string>
++</resources>
+diff --git a/packages/SystemUI/res/values/duet_styles.xml b/packages/SystemUI/res/values/duet_styles.xml
+new file mode 100644
+index 00000000..d8b8a8c3
+--- /dev/null
++++ b/packages/SystemUI/res/values/duet_styles.xml
+@@ -0,0 +1,53 @@
++<?xml version="1.0" encoding="utf-8"?>
++<resources>
++    <!-- Pure flat 2D E-Ink Quick Panel: zero elevation, zero shadow, zero dim, zero animation -->
++    <style name="Theme.SystemUI.DuetQuickPanel"
++        parent="@android:style/Theme.DeviceDefault.Light.Dialog.NoActionBar">
++        <item name="android:windowBackground">@drawable/duet_quick_panel_bg</item>
++        <item name="android:windowAnimationStyle">@null</item>
++        <item name="android:windowDisablePreview">true</item>
++        <item name="android:windowElevation">0dp</item>
++        <item name="android:backgroundDimEnabled">false</item>
++        <item name="android:windowCloseOnTouchOutside">true</item>
++        <item name="android:colorAccent">#FF000000</item>
++    </style>
++
++    <style name="DuetQuickCell">
++        <item name="android:layout_width">0dp</item>
++        <item name="android:layout_height">78dp</item>
++        <item name="android:layout_weight">1</item>
++        <item name="android:layout_margin">4dp</item>
++        <item name="android:background">@drawable/duet_quick_cell_off</item>
++        <item name="android:gravity">center</item>
++        <item name="android:orientation">vertical</item>
++        <item name="android:elevation">0dp</item>
++        <item name="android:stateListAnimator">@null</item>
++    </style>
++
++    <style name="DuetQuickIcon">
++        <item name="android:layout_width">28dp</item>
++        <item name="android:layout_height">28dp</item>
++        <item name="android:scaleType">fitCenter</item>
++        <item name="android:importantForAccessibility">no</item>
++    </style>
++
++    <style name="DuetQuickLabel">
++        <item name="android:layout_width">match_parent</item>
++        <item name="android:layout_height">wrap_content</item>
++        <item name="android:layout_marginTop">5dp</item>
++        <item name="android:gravity">center</item>
++        <item name="android:maxLines">1</item>
++        <item name="android:textColor">#FF000000</item>
++        <item name="android:textSize">13sp</item>
++    </style>
++
++    <style name="DuetQuickStep">
++        <item name="android:layout_width">48dp</item>
++        <item name="android:layout_height">48dp</item>
++        <item name="android:background">@drawable/duet_quick_cell_off</item>
++        <item name="android:gravity">center</item>
++        <item name="android:textColor">#FF000000</item>
++        <item name="android:textSize">24sp</item>
++        <item name="android:elevation">0dp</item>
++    </style>
++</resources>
+diff --git a/packages/SystemUI/src/com/android/systemui/colorextraction/SysuiColorExtractor.java b/packages/SystemUI/src/com/android/systemui/colorextraction/SysuiColorExtractor.java
+index 3ca1f59f..c1390753 100644
+--- a/packages/SystemUI/src/com/android/systemui/colorextraction/SysuiColorExtractor.java
++++ b/packages/SystemUI/src/com/android/systemui/colorextraction/SysuiColorExtractor.java
+@@ -28,6 +28,7 @@ import com.android.internal.colorextraction.types.ExtractionType;
+ import com.android.internal.colorextraction.types.Tonal;
+ import com.android.keyguard.KeyguardUpdateMonitor;
+ import com.android.systemui.Dumpable;
++import com.android.systemui.R;
+ import com.android.systemui.statusbar.policy.ConfigurationController;
+ 
+ import java.io.FileDescriptor;
+@@ -48,6 +49,8 @@ public class SysuiColorExtractor extends ColorExtractor implements Dumpable,
+     private boolean mHasMediaArtwork;
+     private final GradientColors mNeutralColorsLock;
+     private final GradientColors mBackdropColors;
++    private final GradientColors mPlainLight;
++    private final GradientColors mPlainDark;
+ 
+     @Inject
+     public SysuiColorExtractor(Context context, ConfigurationController configurationController) {
+@@ -66,6 +69,19 @@ public class SysuiColorExtractor extends ColorExtractor implements Dumpable,
+ 
+         mBackdropColors = new GradientColors();
+         mBackdropColors.setMainColor(Color.BLACK);
++        if (context.getResources().getBoolean(R.bool.config_gradientColors)) {
++            mPlainLight = null;
++            mPlainDark = null;
++        } else {
++            mPlainLight = new GradientColors();
++            mPlainLight.setMainColor(Color.WHITE);
++            mPlainLight.setSecondaryColor(Color.WHITE);
++            mPlainLight.setSupportsDarkText(true);
++            mPlainDark = new GradientColors();
++            mPlainDark.setMainColor(Color.BLACK);
++            mPlainDark.setSecondaryColor(Color.BLACK);
++            mPlainDark.setSupportsDarkText(false);
++        }
+ 
+         // Listen to all users instead of only the current one.
+         if (wallpaperManager.isWallpaperSupported()) {
+@@ -105,10 +121,12 @@ public class SysuiColorExtractor extends ColorExtractor implements Dumpable,
+ 
+     @Override
+     public GradientColors getColors(int which, int type) {
+-        if (mHasMediaArtwork && (which & WallpaperManager.FLAG_LOCK) != 0) {
+-            return mBackdropColors;
++        final GradientColors colors = (mHasMediaArtwork && (which & WallpaperManager.FLAG_LOCK) != 0)
++                ? mBackdropColors : super.getColors(which, type);
++        if (mPlainLight == null) {
++            return colors;
+         }
+-        return super.getColors(which, type);
++        return colors.supportsDarkText() ? mPlainLight : mPlainDark;
+     }
+ 
+     /**
+diff --git a/packages/SystemUI/src/com/android/systemui/duet/DuetQuickPanelActivity.java b/packages/SystemUI/src/com/android/systemui/duet/DuetQuickPanelActivity.java
+new file mode 100644
+index 00000000..2c19b208
+--- /dev/null
++++ b/packages/SystemUI/src/com/android/systemui/duet/DuetQuickPanelActivity.java
+@@ -0,0 +1,372 @@
++/*
++ * SPDX-License-Identifier: Apache-2.0
++ */
++package com.android.systemui.duet;
++
++import android.app.Activity;
++import android.app.StatusBarManager;
++import android.bluetooth.BluetoothAdapter;
++import android.content.BroadcastReceiver;
++import android.content.Context;
++import android.content.Intent;
++import android.content.IntentFilter;
++import android.content.res.ColorStateList;
++import android.net.wifi.SupplicantState;
++import android.net.wifi.WifiInfo;
++import android.net.wifi.WifiManager;
++import android.os.Bundle;
++import android.os.Handler;
++import android.os.Looper;
++import android.os.PowerManager;
++import android.os.SystemProperties;
++import android.os.UserHandle;
++import android.provider.Settings;
++import android.util.DisplayMetrics;
++import android.view.Gravity;
++import android.view.View;
++import android.view.WindowManager;
++import android.widget.ImageView;
++import android.widget.SeekBar;
++import android.widget.TextView;
++
++import com.android.systemui.R;
++
++/**
++ * Pure flat 2D E-Ink Quick Panel for Amazon Kindle Oasis (duet).
++ * Opens in 1 frame with zero shadows, zero scrim, and zero animation.
++ */
++public class DuetQuickPanelActivity extends Activity {
++    private static final int LIGHT_STEPS = 24;
++    private static final long REPAINT_DELAY_MS = 350;
++    private static final long NO_FLASH_CLEAR_DELAY_MS = 500;
++
++    private final Handler mHandler = new Handler(Looper.getMainLooper());
++    private final Runnable mClearNoFlash = () ->
++            SystemProperties.set("sys.kindle.epd.no_flash_overlay", "0");
++
++    private WifiManager mWifi;
++    private BluetoothAdapter mBt;
++    private View mWifiCell;
++    private ImageView mWifiIcon;
++    private TextView mWifiLabel;
++    private View mBtCell;
++    private ImageView mBtIcon;
++    private TextView mBtLabel;
++    private View mRotateCell;
++    private ImageView mRotateIcon;
++    private TextView mRotateLabel;
++    private TextView mBattery;
++    private TextView mModeClear, mModeBalanced, mModeFast;
++    // Nav bar is always hidden (no toggle).
++    private SeekBar mLight;
++    private TextView mLightValue;
++    private int mMinBright;
++    private int mMaxBright;
++
++    private final BroadcastReceiver mStateReceiver = new BroadcastReceiver() {
++        @Override
++        public void onReceive(Context context, Intent intent) {
++            updateToggles();
++        }
++    };
++
++    @Override
++    protected void onCreate(Bundle savedInstanceState) {
++        overridePendingTransition(0, 0);
++        // Avoid the replaced-window GC16 black flash while the panel opens/closes.
++        SystemProperties.set("sys.kindle.epd.no_flash_overlay", "1");
++        mHandler.removeCallbacks(mClearNoFlash);
++        super.onCreate(savedInstanceState);
++        setContentView(R.layout.duet_quick_panel);
++
++        mWifi = getApplicationContext().getSystemService(WifiManager.class);
++        mBt = BluetoothAdapter.getDefaultAdapter();
++        final PowerManager pm = getSystemService(PowerManager.class);
++        mMinBright = pm.getMinimumScreenBrightnessSetting();
++        mMaxBright = pm.getMaximumScreenBrightnessSetting();
++
++        mWifiCell = findViewById(R.id.duet_quick_wifi);
++        mWifiIcon = findViewById(R.id.duet_quick_wifi_icon);
++        mWifiLabel = findViewById(R.id.duet_quick_wifi_label);
++        mBtCell = findViewById(R.id.duet_quick_bt);
++        mBtIcon = findViewById(R.id.duet_quick_bt_icon);
++        mBtLabel = findViewById(R.id.duet_quick_bt_label);
++        mRotateCell = findViewById(R.id.duet_quick_rotate);
++        mRotateIcon = findViewById(R.id.duet_quick_rotate_icon);
++        mRotateLabel = findViewById(R.id.duet_quick_rotate_label);
++        mBattery = findViewById(R.id.duet_quick_battery);
++        mModeClear = findViewById(R.id.duet_mode_clear);
++        mModeBalanced = findViewById(R.id.duet_mode_balanced);
++        mModeFast = findViewById(R.id.duet_mode_fast);
++        mModeClear.setOnClickListener(v -> setEinkMode(0, 1));
++        mModeBalanced.setOnClickListener(v -> setEinkMode(1, 1));
++        mModeFast.setOnClickListener(v -> setEinkMode(4, 0));
++        // Nav bar auto-hide toggle removed.
++        mLight = findViewById(R.id.duet_quick_light);
++        mLightValue = findViewById(R.id.duet_quick_light_value);
++        mLight.setMax(LIGHT_STEPS);
++
++        findViewById(R.id.duet_quick_close).setOnClickListener(v -> finishNoAnim());
++
++        mWifiCell.setOnClickListener(v -> {
++            if (mWifi != null) {
++                boolean next = !mWifi.isWifiEnabled();
++                mWifi.setWifiEnabled(next);
++                updateWifiIcon(next);
++                styleToggle(mWifiCell, mWifiIcon, mWifiLabel, next);
++            }
++        });
++        mWifiCell.setOnLongClickListener(v -> {
++            open(new Intent(Settings.ACTION_WIFI_SETTINGS));
++            return true;
++        });
++
++        mBtCell.setOnClickListener(v -> {
++            if (mBt != null) {
++                boolean next = !mBt.isEnabled();
++                if (next) mBt.enable(); else mBt.disable();
++                styleToggle(mBtCell, mBtIcon, mBtLabel, next);
++            }
++        });
++        mBtCell.setOnLongClickListener(v -> {
++            open(new Intent(Settings.ACTION_BLUETOOTH_SETTINGS));
++            return true;
++        });
++
++        mRotateCell.setOnClickListener(v -> {
++            boolean next = !isAutoRotate();
++            Settings.System.putIntForUser(getContentResolver(),
++                    Settings.System.ACCELEROMETER_ROTATION, next ? 1 : 0, UserHandle.USER_CURRENT);
++            styleToggle(mRotateCell, mRotateIcon, mRotateLabel, next);
++        });
++
++        findViewById(R.id.duet_quick_refresh).setOnClickListener(v -> {
++            finishNoAnim();
++            new Handler(Looper.getMainLooper()).postDelayed(() -> {
++                try {
++                    int seq = SystemProperties.getInt("sys.kindle.epd.full_refresh_seq", 0);
++                    SystemProperties.set("sys.kindle.epd.full_refresh_seq",
++                            Integer.toString(seq + 1));
++                } catch (Exception ignored) {
++                }
++            }, REPAINT_DELAY_MS);
++        });
++
++        findViewById(R.id.duet_quick_settings).setOnClickListener(
++                v -> open(new Intent(Settings.ACTION_SETTINGS)));
++
++        findViewById(R.id.duet_quick_power).setOnClickListener(v -> {
++            finishNoAnim();
++            startActivity(new Intent(Intent.ACTION_REQUEST_SHUTDOWN)
++                    .putExtra(Intent.EXTRA_KEY_CONFIRM, true)
++                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_NO_ANIMATION));
++        });
++
++        findViewById(R.id.duet_quick_notifications).setOnClickListener(v -> {
++            finishNoAnim();
++            StatusBarManager sbm = getSystemService(StatusBarManager.class);
++            if (sbm != null) sbm.expandNotificationsPanel();
++        });
++
++        findViewById(R.id.duet_quick_light_down).setOnClickListener(
++                v -> setLight(mLight.getProgress() - 1));
++        findViewById(R.id.duet_quick_light_up).setOnClickListener(
++                v -> setLight(mLight.getProgress() + 1));
++        mLight.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
++            @Override
++            public void onProgressChanged(SeekBar bar, int progress, boolean fromUser) {
++                showLight(progress);
++            }
++            @Override
++            public void onStartTrackingTouch(SeekBar bar) {}
++            @Override
++            public void onStopTrackingTouch(SeekBar bar) {
++                setLight(bar.getProgress());
++            }
++        });
++    }
++
++    @Override
++    protected void onStart() {
++        super.onStart();
++        final DisplayMetrics dm = getResources().getDisplayMetrics();
++        int width = Math.min((int) (dm.widthPixels * 0.96f), (int) (520 * dm.density));
++        getWindow().setLayout(width, WindowManager.LayoutParams.WRAP_CONTENT);
++        getWindow().setGravity(Gravity.TOP | Gravity.CENTER_HORIZONTAL);
++        WindowManager.LayoutParams lp = getWindow().getAttributes();
++        lp.y = (int) (26 * dm.density);
++        getWindow().setAttributes(lp);
++
++        IntentFilter filter = new IntentFilter();
++        filter.addAction(WifiManager.WIFI_STATE_CHANGED_ACTION);
++        filter.addAction(WifiManager.NETWORK_STATE_CHANGED_ACTION);
++        filter.addAction(WifiManager.RSSI_CHANGED_ACTION);
++        filter.addAction(BluetoothAdapter.ACTION_STATE_CHANGED);
++        registerReceiver(mStateReceiver, filter);
++
++        updateToggles();
++        updateBattery();
++        updateEinkMode();
++        // Nav bar is always hidden (swipe up from bottom to reveal).
++        int cur = Settings.System.getIntForUser(getContentResolver(),
++                Settings.System.SCREEN_BRIGHTNESS, mMaxBright, UserHandle.USER_CURRENT);
++        int step = toStep(cur);
++        if (cur < mMinBright) {
++            setLight(0);
++        } else {
++            mLight.setProgress(step);
++            showLight(step);
++        }
++    }
++
++    @Override
++    protected void onStop() {
++        try {
++            unregisterReceiver(mStateReceiver);
++        } catch (Exception ignored) {
++        }
++        super.onStop();
++        mHandler.removeCallbacks(mClearNoFlash);
++        mHandler.postDelayed(mClearNoFlash, NO_FLASH_CLEAR_DELAY_MS);
++    }
++
++    @Override
++    protected void onDestroy() {
++        mHandler.removeCallbacks(mClearNoFlash);
++        mHandler.postDelayed(mClearNoFlash, NO_FLASH_CLEAR_DELAY_MS);
++        super.onDestroy();
++    }
++
++    private void finishNoAnim() {
++        finish();
++        overridePendingTransition(0, 0);
++    }
++
++    @Override
++    public void finish() {
++        super.finish();
++        overridePendingTransition(0, 0);
++    }
++
++    private void open(Intent intent) {
++        finishNoAnim();
++        startActivity(intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK
++                | Intent.FLAG_ACTIVITY_CLEAR_TOP | Intent.FLAG_ACTIVITY_NO_ANIMATION));
++    }
++
++    private boolean isAutoRotate() {
++        return Settings.System.getIntForUser(getContentResolver(),
++                Settings.System.ACCELEROMETER_ROTATION, 1, UserHandle.USER_CURRENT) != 0;
++    }
++
++    private void updateToggles() {
++        boolean wifiOn = mWifi != null && (mWifi.getWifiState() == WifiManager.WIFI_STATE_ENABLED
++                || mWifi.getWifiState() == WifiManager.WIFI_STATE_ENABLING);
++        updateWifiIcon(wifiOn);
++        styleToggle(mWifiCell, mWifiIcon, mWifiLabel, wifiOn);
++        boolean btOn = mBt != null && (mBt.getState() == BluetoothAdapter.STATE_ON
++                || mBt.getState() == BluetoothAdapter.STATE_TURNING_ON);
++        styleToggle(mBtCell, mBtIcon, mBtLabel, btOn);
++        styleToggle(mRotateCell, mRotateIcon, mRotateLabel, isAutoRotate());
++    }
++
++    private void updateWifiIcon(boolean wifiOn) {
++        int res = R.drawable.ic_qs_wifi_0;
++        if (wifiOn && mWifi != null) {
++            int level = 0;
++            try {
++                WifiInfo info = mWifi.getConnectionInfo();
++                if (info != null && info.getNetworkId() != -1
++                        && info.getSupplicantState() == SupplicantState.COMPLETED
++                        && info.getRssi() > -127 && info.getRssi() < 0) {
++                    level = WifiManager.calculateSignalLevel(info.getRssi(), 5);
++                }
++            } catch (Exception ignored) {
++            }
++            final int[] icons = {
++                    com.android.internal.R.drawable.ic_wifi_signal_0,
++                    com.android.internal.R.drawable.ic_wifi_signal_1,
++                    com.android.internal.R.drawable.ic_wifi_signal_2,
++                    com.android.internal.R.drawable.ic_wifi_signal_3,
++                    com.android.internal.R.drawable.ic_wifi_signal_4
++            };
++            res = icons[Math.max(0, Math.min(4, level))];
++        }
++        mWifiIcon.setImageResource(res);
++    }
++
++    private void styleToggle(View cell, ImageView icon, TextView label, boolean active) {
++        cell.setBackgroundResource(active ? R.drawable.duet_quick_cell_on
++                : R.drawable.duet_quick_cell_off);
++        int fg = active ? 0xFFFFFFFF : 0xFF000000;
++        icon.setImageTintList(ColorStateList.valueOf(fg));
++        label.setTextColor(fg);
++    }
++
++    private void setEinkMode(int mode, int dither) {
++        try {
++            SystemProperties.set("sys.kindle.epd.active_mode", Integer.toString(mode));
++            SystemProperties.set("sys.kindle.epd.dither_mode", Integer.toString(dither));
++            Settings.System.putStringForUser(getContentResolver(),
++                    "kindle_eink_global_profile",
++                    mode + ",0,0," + dither + ",10,0",
++                    UserHandle.USER_CURRENT);
++        } catch (Exception ignored) {
++        }
++        updateEinkMode();
++    }
++
++    private void updateEinkMode() {
++        int mode = SystemProperties.getInt("sys.kindle.epd.active_mode", 1);
++        stylePill(mModeClear, mode == 0);
++        stylePill(mModeBalanced, mode != 0 && mode < 4);
++        stylePill(mModeFast, mode >= 4);
++    }
++
++    private void stylePill(TextView tv, boolean active) {
++        tv.setBackgroundResource(active ? R.drawable.duet_quick_cell_on
++                : R.drawable.duet_quick_cell_off);
++        tv.setTextColor(active ? 0xFFFFFFFF : 0xFF000000);
++    }
++
++    // Nav bar auto-hide toggle removed (always hidden; swipe up from bottom).
++
++    private void updateBattery() {
++        String raw = SystemProperties.get("vendor.kindle.battery.status", "");
++        String[] parts = raw.split(",");
++        if (parts.length >= 4) {
++            try {
++                int docked = Integer.parseInt(parts[0].trim());
++                int internal = Integer.parseInt(parts[2].trim());
++                int cover = Integer.parseInt(parts[3].trim());
++                if (docked != 0) {
++                    mBattery.setText(getString(R.string.duet_quick_battery_cover, internal, cover));
++                } else {
++                    mBattery.setText(getString(R.string.duet_quick_battery_only, internal));
++                }
++                return;
++            } catch (Exception ignored) {
++            }
++        }
++        mBattery.setText("");
++    }
++
++    private void setLight(int step) {
++        step = Math.max(0, Math.min(LIGHT_STEPS, step));
++        mLight.setProgress(step);
++        int val = mMinBright + (2 * step * (mMaxBright - mMinBright) + LIGHT_STEPS) / (2 * LIGHT_STEPS);
++        Settings.System.putIntForUser(getContentResolver(),
++                Settings.System.SCREEN_BRIGHTNESS, val, UserHandle.USER_CURRENT);
++        showLight(step);
++    }
++
++    private int toStep(int brightness) {
++        int range = Math.max(1, mMaxBright - mMinBright);
++        int off = Math.max(0, Math.min(range, brightness - mMinBright));
++        return (2 * off * LIGHT_STEPS + range) / (2 * range);
++    }
++
++    private void showLight(int step) {
++        mLightValue.setText(getString(R.string.duet_quick_light_value, step, LIGHT_STEPS));
++    }
++}
+diff --git a/packages/SystemUI/src/com/android/systemui/globalactions/GlobalActionsDialog.java b/packages/SystemUI/src/com/android/systemui/globalactions/GlobalActionsDialog.java
+index b2e91643..492c050a 100644
+--- a/packages/SystemUI/src/com/android/systemui/globalactions/GlobalActionsDialog.java
++++ b/packages/SystemUI/src/com/android/systemui/globalactions/GlobalActionsDialog.java
+@@ -2414,6 +2414,12 @@ public class GlobalActionsDialog implements DialogInterface.OnDismissListener,
+                 mControlsUiController.show(mControlsView, this::dismissForControlsActivity);
+             }
+ 
++            if (android.os.SystemProperties.getBoolean("ro.kindle.still_animations", false)) {
++                mContainer.setAlpha(1f);
++                mContainer.setTranslationX(0f);
++                mBackgroundDrawable.setAlpha(0);
++                return;
++            }
+             mBackgroundDrawable.setAlpha(0);
+             float xOffset = mGlobalActionsLayout.getAnimationOffsetX();
+             ObjectAnimator alphaAnimator =
+@@ -2440,6 +2446,15 @@ public class GlobalActionsDialog implements DialogInterface.OnDismissListener,
+ 
+         @Override
+         public void dismiss() {
++            if (android.os.SystemProperties.getBoolean("ro.kindle.still_animations", false)) {
++                if (!mShowing) return;
++                mShowing = false;
++                dismissOverflow(false);
++                dismissPowerOptions(false);
++                if (mControlsUiController != null) mControlsUiController.closeDialogs(false);
++                completeDismiss();
++                return;
++            }
+             dismissWithAnimation(() -> {
+                 mContainer.setTranslationX(0);
+                 ObjectAnimator alphaAnimator =
+diff --git a/packages/SystemUI/src/com/android/systemui/statusbar/phone/BarTransitions.java b/packages/SystemUI/src/com/android/systemui/statusbar/phone/BarTransitions.java
+index e6731e6b..a536372c 100644
+--- a/packages/SystemUI/src/com/android/systemui/statusbar/phone/BarTransitions.java
++++ b/packages/SystemUI/src/com/android/systemui/statusbar/phone/BarTransitions.java
+@@ -80,6 +80,8 @@ public class BarTransitions {
+         mView = view;
+         mBarBackground = new BarBackgroundDrawable(mView.getContext(), gradientResourceId);
+         mView.setBackground(mBarBackground);
++        mAlwaysOpaque = mView.getContext().getResources().getBoolean(
++                R.bool.config_opaqueSystemBars);
+     }
+ 
+     public void destroy() {
+@@ -108,6 +110,9 @@ public class BarTransitions {
+     }
+ 
+     public void transitionTo(int mode, boolean animate) {
++        if (android.os.SystemProperties.getBoolean("ro.kindle.still_animations", false)) {
++            animate = false;
++        }
+         if (isAlwaysOpaque() && (mode == MODE_SEMI_TRANSPARENT || mode == MODE_TRANSLUCENT
+                 || mode == MODE_TRANSPARENT)) {
+             mode = MODE_OPAQUE;
+diff --git a/packages/SystemUI/src/com/android/systemui/statusbar/phone/CollapsedStatusBarFragment.java b/packages/SystemUI/src/com/android/systemui/statusbar/phone/CollapsedStatusBarFragment.java
+index e03db2c8..26e4eb22 100644
+--- a/packages/SystemUI/src/com/android/systemui/statusbar/phone/CollapsedStatusBarFragment.java
++++ b/packages/SystemUI/src/com/android/systemui/statusbar/phone/CollapsedStatusBarFragment.java
+@@ -300,7 +300,11 @@ public class CollapsedStatusBarFragment extends Fragment implements CommandQueue
+     /**
+      * Animate a view to INVISIBLE or GONE
+      */
++    private static final boolean KINDLE_STILL_ANIM =
++            android.os.SystemProperties.getBoolean("ro.kindle.still_animations", false);
++
+     private void animateHiddenState(final View v, int state, boolean animate) {
++        if (KINDLE_STILL_ANIM) animate = false;
+         v.animate().cancel();
+         if (!animate) {
+             v.setAlpha(0f);
+@@ -327,6 +331,7 @@ public class CollapsedStatusBarFragment extends Fragment implements CommandQueue
+      * Shows a view, and synchronizes the animation with Keyguard exit animations, if applicable.
+      */
+     private void animateShow(View v, boolean animate) {
++        if (KINDLE_STILL_ANIM) animate = false;
+         v.animate().cancel();
+         v.setVisibility(View.VISIBLE);
+         if (!animate) {
+diff --git a/packages/SystemUI/src/com/android/systemui/statusbar/phone/LightBarController.java b/packages/SystemUI/src/com/android/systemui/statusbar/phone/LightBarController.java
+index 3e5eb5fb..123ddefb 100644
+--- a/packages/SystemUI/src/com/android/systemui/statusbar/phone/LightBarController.java
++++ b/packages/SystemUI/src/com/android/systemui/statusbar/phone/LightBarController.java
+@@ -83,6 +83,8 @@ public class LightBarController implements BatteryController.BatteryStateChangeC
+ 
+     private boolean mDirectReplying;
+     private boolean mNavbarColorManagedByIme;
++    private final boolean mOpaqueBars;
++    private final boolean mOpaqueBarsLight;
+ 
+     @Inject
+     public LightBarController(Context ctx, DarkIconDispatcher darkIconDispatcher,
+@@ -91,6 +93,13 @@ public class LightBarController implements BatteryController.BatteryStateChangeC
+         mStatusBarIconController = (SysuiDarkIconDispatcher) darkIconDispatcher;
+         mBatteryController = batteryController;
+         mBatteryController.addCallback(this);
++        mOpaqueBars = ctx.getResources().getBoolean(R.bool.config_opaqueSystemBars);
++        mOpaqueBarsLight = Color.luminance(
++                ctx.getColor(R.color.system_bar_background_opaque)) > 0.5f;
++        if (mOpaqueBars) {
++            mStatusBarIconController.getTransitionsController().setIconsDark(
++                    mOpaqueBarsLight, false);
++        }
+         mNavigationMode = navModeController.addListener((mode) -> {
+             mNavigationMode = mode;
+         });
+@@ -203,6 +212,12 @@ public class LightBarController implements BatteryController.BatteryStateChangeC
+     }
+ 
+     private void updateStatus() {
++        if (mOpaqueBars) {
++            mStatusBarIconController.setIconsDarkArea(null);
++            mStatusBarIconController.getTransitionsController().setIconsDark(
++                    mOpaqueBarsLight, animateChange());
++            return;
++        }
+         final int numStacks = mAppearanceRegions.length;
+         int numLightStacks = 0;
+ 
+@@ -241,7 +256,7 @@ public class LightBarController implements BatteryController.BatteryStateChangeC
+     private void updateNavigation() {
+         if (mNavigationBarController != null
+                 && !QuickStepContract.isGesturalMode(mNavigationMode)) {
+-            mNavigationBarController.setIconsDark(mNavigationLight, animateChange());
++            mNavigationBarController.setIconsDark(mOpaqueBars ? mOpaqueBarsLight : mNavigationLight, animateChange());
+         }
+     }
+ 
+diff --git a/packages/SystemUI/src/com/android/systemui/statusbar/phone/LightBarTransitionsController.java b/packages/SystemUI/src/com/android/systemui/statusbar/phone/LightBarTransitionsController.java
+index 5b7ffd2d..c77ba9d1 100644
+--- a/packages/SystemUI/src/com/android/systemui/statusbar/phone/LightBarTransitionsController.java
++++ b/packages/SystemUI/src/com/android/systemui/statusbar/phone/LightBarTransitionsController.java
+@@ -146,7 +146,15 @@ public class LightBarTransitionsController implements Dumpable, Callbacks,
+         mTransitionPending = false;
+     }
+ 
++    private static boolean kindleOpaqueWhiteBar() {
++        return android.os.SystemProperties.getBoolean("ro.kindle.flat_quick_panel", false);
++    }
++
+     public void setIconsDark(boolean dark, boolean animate) {
++        // E-Ink opaque bars are pure white: always use dark (black) icons.
++        if (kindleOpaqueWhiteBar()) {
++            dark = true;
++        }
+         if (!animate) {
+             setIconTintInternal(dark ? 1.0f : 0.0f);
+             mNextDarkIntensity = dark ? 1.0f : 0.0f;
+@@ -162,7 +170,7 @@ public class LightBarTransitionsController implements Dumpable, Callbacks,
+     }
+ 
+     public float getCurrentDarkIntensity() {
+-        return mDarkIntensity;
++        return kindleOpaqueWhiteBar() ? 1.0f : mDarkIntensity;
+     }
+ 
+     private void deferIconTintChange(float darkIntensity) {
+@@ -178,6 +186,12 @@ public class LightBarTransitionsController implements Dumpable, Callbacks,
+         if (mNextDarkIntensity == targetDarkIntensity) {
+             return;
+         }
++        if (android.os.SystemProperties.getBoolean("ro.kindle.still_animations", false)) {
++            if (mTintAnimator != null) mTintAnimator.cancel();
++            mNextDarkIntensity = targetDarkIntensity;
++            setIconTintInternal(targetDarkIntensity);
++            return;
++        }
+         if (mTintAnimator != null) {
+             mTintAnimator.cancel();
+         }
+@@ -192,12 +206,16 @@ public class LightBarTransitionsController implements Dumpable, Callbacks,
+     }
+ 
+     private void setIconTintInternal(float darkIntensity) {
++        if (kindleOpaqueWhiteBar()) {
++            darkIntensity = 1.0f;
++        }
+         mDarkIntensity = darkIntensity;
+         dispatchDark();
+     }
+ 
+     private void dispatchDark() {
+-        mApplier.applyDarkIntensity(MathUtils.lerp(mDarkIntensity, 0f, mDozeAmount));
++        mApplier.applyDarkIntensity(kindleOpaqueWhiteBar() ? 1.0f
++                : MathUtils.lerp(mDarkIntensity, 0f, mDozeAmount));
+     }
+ 
+     @Override
+diff --git a/packages/SystemUI/src/com/android/systemui/statusbar/phone/NavigationBarFragment.java b/packages/SystemUI/src/com/android/systemui/statusbar/phone/NavigationBarFragment.java
+index 27daf861..06fca328 100644
+--- a/packages/SystemUI/src/com/android/systemui/statusbar/phone/NavigationBarFragment.java
++++ b/packages/SystemUI/src/com/android/systemui/statusbar/phone/NavigationBarFragment.java
+@@ -991,6 +991,32 @@ public class NavigationBarFragment extends LifecycleFragment implements Callback
+         homeButton.setOnTouchListener(this::onHomeTouch);
+         homeButton.setOnLongClickListener(this::onHomeLongClick);
+ 
++        ButtonDispatcher duetQuick = mNavigationBarView.getDuetQuickButton();
++        if (duetQuick != null) {
++            duetQuick.setOnClickListener(v -> {
++                try {
++                    android.content.Intent qp = new android.content.Intent(
++                            getContext(), com.android.systemui.duet.DuetQuickPanelActivity.class);
++                    qp.addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK
++                            | android.content.Intent.FLAG_ACTIVITY_NO_ANIMATION
++                            | android.content.Intent.FLAG_ACTIVITY_SINGLE_TOP);
++                    getContext().startActivityAsUser(qp, android.os.UserHandle.CURRENT);
++                } catch (Exception ignored) {
++                }
++            });
++        }
++        ButtonDispatcher duetRefresh = mNavigationBarView.getDuetRefreshButton();
++        if (duetRefresh != null) {
++            duetRefresh.setOnClickListener(v -> {
++                try {
++                    int seq = android.os.SystemProperties.getInt("sys.kindle.epd.full_refresh_seq", 0);
++                    android.os.SystemProperties.set("sys.kindle.epd.full_refresh_seq",
++                            Integer.toString(seq + 1));
++                } catch (Exception ignored) {
++                }
++            });
++        }
++
+         ButtonDispatcher accessibilityButton = mNavigationBarView.getAccessibilityButton();
+         accessibilityButton.setOnClickListener(this::onAccessibilityClick);
+         accessibilityButton.setOnLongClickListener(this::onAccessibilityLongClick);
+diff --git a/packages/SystemUI/src/com/android/systemui/statusbar/phone/NavigationBarInflaterView.java b/packages/SystemUI/src/com/android/systemui/statusbar/phone/NavigationBarInflaterView.java
+index 4337e20c..c022b1a0 100644
+--- a/packages/SystemUI/src/com/android/systemui/statusbar/phone/NavigationBarInflaterView.java
++++ b/packages/SystemUI/src/com/android/systemui/statusbar/phone/NavigationBarInflaterView.java
+@@ -377,6 +377,10 @@ public class NavigationBarInflaterView extends FrameLayout
+             v = inflater.inflate(R.layout.nav_key_space, parent, false);
+         } else if (CLIPBOARD.equals(button)) {
+             v = inflater.inflate(R.layout.clipboard, parent, false);
++        } else if ("duet_quick".equals(button)) {
++            v = inflater.inflate(R.layout.duet_nav_quick, parent, false);
++        } else if ("duet_refresh".equals(button)) {
++            v = inflater.inflate(R.layout.duet_nav_refresh, parent, false);
+         } else if (CONTEXTUAL.equals(button)) {
+             v = inflater.inflate(R.layout.contextual, parent, false);
+         } else if (HOME_HANDLE.equals(button)) {
+diff --git a/packages/SystemUI/src/com/android/systemui/statusbar/phone/NavigationBarTransitions.java b/packages/SystemUI/src/com/android/systemui/statusbar/phone/NavigationBarTransitions.java
+index 1f509549..91bd6d82 100644
+--- a/packages/SystemUI/src/com/android/systemui/statusbar/phone/NavigationBarTransitions.java
++++ b/packages/SystemUI/src/com/android/systemui/statusbar/phone/NavigationBarTransitions.java
+@@ -137,6 +137,9 @@ public final class NavigationBarTransitions extends BarTransitions implements
+ 
+     @Override
+     protected boolean isLightsOut(int mode) {
++        if (android.os.SystemProperties.getBoolean("ro.kindle.flat_quick_panel", false)) {
++            return false;
++        }
+         return super.isLightsOut(mode) || (mAllowAutoDimWallpaperNotVisible && mAutoDim
+                 && !mWallpaperVisible && mode != MODE_WARNING);
+     }
+diff --git a/packages/SystemUI/src/com/android/systemui/statusbar/phone/NavigationBarView.java b/packages/SystemUI/src/com/android/systemui/statusbar/phone/NavigationBarView.java
+index 1eab427b..09e2ee88 100644
+--- a/packages/SystemUI/src/com/android/systemui/statusbar/phone/NavigationBarView.java
++++ b/packages/SystemUI/src/com/android/systemui/statusbar/phone/NavigationBarView.java
+@@ -318,6 +318,8 @@ public class NavigationBarView extends FrameLayout implements
+         mButtonDispatchers.put(R.id.home, new ButtonDispatcher(R.id.home));
+         mButtonDispatchers.put(R.id.home_handle, new ButtonDispatcher(R.id.home_handle));
+         mButtonDispatchers.put(R.id.recent_apps, new ButtonDispatcher(R.id.recent_apps));
++        mButtonDispatchers.put(R.id.duet_quick, new ButtonDispatcher(R.id.duet_quick));
++        mButtonDispatchers.put(R.id.duet_refresh, new ButtonDispatcher(R.id.duet_refresh));
+         mButtonDispatchers.put(R.id.ime_switcher, imeSwitcherButton);
+         mButtonDispatchers.put(R.id.accessibility_button, accessibilityButton);
+         mButtonDispatchers.put(R.id.rotate_suggestion, rotateSuggestionButton);
+@@ -446,6 +448,30 @@ public class NavigationBarView extends FrameLayout implements
+         return mButtonDispatchers.get(R.id.recent_apps);
+     }
+ 
++    public ButtonDispatcher getDuetQuickButton() {
++        return mButtonDispatchers.get(R.id.duet_quick);
++    }
++
++    public ButtonDispatcher getDuetRefreshButton() {
++        return mButtonDispatchers.get(R.id.duet_refresh);
++    }
++
++    private android.graphics.Paint mDuetNavBorderPaint;
++
++    @Override
++    protected void dispatchDraw(android.graphics.Canvas canvas) {
++        super.dispatchDraw(canvas);
++        if (android.os.SystemProperties.getBoolean("ro.kindle.flat_quick_panel", false)) {
++            if (mDuetNavBorderPaint == null) {
++                mDuetNavBorderPaint = new android.graphics.Paint();
++                mDuetNavBorderPaint.setColor(0xFF000000);
++                mDuetNavBorderPaint.setStyle(android.graphics.Paint.Style.FILL);
++            }
++            float h = Math.max(1f, getResources().getDisplayMetrics().density);
++            canvas.drawRect(0f, 0f, getWidth(), h, mDuetNavBorderPaint);
++        }
++    }
++
+     public ButtonDispatcher getBackButton() {
+         return mButtonDispatchers.get(R.id.back);
+     }
+@@ -537,7 +563,8 @@ public class NavigationBarView extends FrameLayout implements
+             return;
+         }
+ 
+-        if (isGesturalMode(mNavBarMode)) {
++        if (isGesturalMode(mNavBarMode)
++                || android.os.SystemProperties.getBoolean("ro.kindle.still_animations", false)) {
+             drawable.setRotation(degrees);
+             return;
+         }
+diff --git a/packages/SystemUI/src/com/android/systemui/statusbar/phone/NotificationPanelViewController.java b/packages/SystemUI/src/com/android/systemui/statusbar/phone/NotificationPanelViewController.java
+index 375af6b0..6fbf4059 100644
+--- a/packages/SystemUI/src/com/android/systemui/statusbar/phone/NotificationPanelViewController.java
++++ b/packages/SystemUI/src/com/android/systemui/statusbar/phone/NotificationPanelViewController.java
+@@ -1318,7 +1318,9 @@ public class NotificationPanelViewController extends PanelViewController {
+                         MotionEvent.BUTTON_SECONDARY) || event.isButtonPressed(
+                         MotionEvent.BUTTON_TERTIARY));
+ 
+-        return twoFingerDrag || stylusButtonClickDrag || mouseButtonClickDrag;
++        final boolean firstPull = mView.getResources().getBoolean(
++                R.bool.config_quickSettingsOnFirstPull) && action == MotionEvent.ACTION_DOWN;
++        return twoFingerDrag || stylusButtonClickDrag || mouseButtonClickDrag || firstPull;
+     }
+ 
+     private void handleQsDown(MotionEvent event) {
+diff --git a/packages/SystemUI/src/com/android/systemui/statusbar/phone/PhoneStatusBarView.java b/packages/SystemUI/src/com/android/systemui/statusbar/phone/PhoneStatusBarView.java
+index 7c41bcd0..9a21a233 100644
+--- a/packages/SystemUI/src/com/android/systemui/statusbar/phone/PhoneStatusBarView.java
++++ b/packages/SystemUI/src/com/android/systemui/statusbar/phone/PhoneStatusBarView.java
+@@ -209,8 +209,55 @@ public class PhoneStatusBarView extends PanelBar {
+         mIsFullyOpenedPanel = true;
+     }
+ 
++    static final boolean KINDLE_FLAT_PANEL =
++            android.os.SystemProperties.getBoolean("ro.kindle.flat_quick_panel", false);
++    private float mDuetDownY;
++    private boolean mDuetOpened;
++    private android.graphics.Paint mDuetBorderPaint;
++
++    private void openDuetQuickPanel() {
++        try {
++            android.content.Intent intent = new android.content.Intent(
++                    getContext(), com.android.systemui.duet.DuetQuickPanelActivity.class);
++            intent.addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK
++                    | android.content.Intent.FLAG_ACTIVITY_NO_ANIMATION
++                    | android.content.Intent.FLAG_ACTIVITY_SINGLE_TOP);
++            getContext().startActivityAsUser(intent, android.os.UserHandle.CURRENT);
++        } catch (Exception ignored) {
++        }
++    }
++
++    @Override
++    protected void dispatchDraw(android.graphics.Canvas canvas) {
++        super.dispatchDraw(canvas);
++        if (KINDLE_FLAT_PANEL) {
++            if (mDuetBorderPaint == null) {
++                mDuetBorderPaint = new android.graphics.Paint();
++                mDuetBorderPaint.setColor(0xFF000000);
++                mDuetBorderPaint.setStyle(android.graphics.Paint.Style.FILL);
++            }
++            float h = Math.max(1f, getResources().getDisplayMetrics().density);
++            canvas.drawRect(0f, getHeight() - h, getWidth(), getHeight(), mDuetBorderPaint);
++        }
++    }
++
+     @Override
+     public boolean onTouchEvent(MotionEvent event) {
++        if (KINDLE_FLAT_PANEL) {
++            final int action = event.getActionMasked();
++            if (action == MotionEvent.ACTION_DOWN) {
++                mDuetDownY = event.getRawY();
++                mDuetOpened = false;
++            } else if (action == MotionEvent.ACTION_MOVE && !mDuetOpened) {
++                int slop = android.view.ViewConfiguration.get(getContext()).getScaledTouchSlop();
++                if (event.getRawY() - mDuetDownY > slop) {
++                    mDuetOpened = true;
++                    openDuetQuickPanel();
++                }
++            }
++            // Swipe-only (no accidental tap trigger)
++            return true;
++        }
+         boolean barConsumedEvent = mBar.interceptTouchEvent(event);
+ 
+         if (DEBUG_GESTURES) {
+@@ -252,6 +299,7 @@ public class PhoneStatusBarView extends PanelBar {
+ 
+     @Override
+     public boolean onInterceptTouchEvent(MotionEvent event) {
++        if (KINDLE_FLAT_PANEL) return true;
+         return mBar.interceptTouchEvent(event) || super.onInterceptTouchEvent(event);
+     }
+ 
+diff --git a/packages/SystemUI/src/com/android/systemui/statusbar/phone/StatusBar.java b/packages/SystemUI/src/com/android/systemui/statusbar/phone/StatusBar.java
+index ab14c52b..cf1acb19 100644
+--- a/packages/SystemUI/src/com/android/systemui/statusbar/phone/StatusBar.java
++++ b/packages/SystemUI/src/com/android/systemui/statusbar/phone/StatusBar.java
+@@ -2122,7 +2122,11 @@ public class StatusBar extends SystemUI implements DemoMode,
+             return ;
+         }
+ 
+-        mNotificationPanelViewController.expandWithoutQs();
++        if (PhoneStatusBarView.KINDLE_FLAT_PANEL) {
++            mNotificationPanelViewController.expand(false);
++        } else {
++            mNotificationPanelViewController.expandWithoutQs();
++        }
+ 
+         if (false) postStartTracing();
+     }
+@@ -2140,7 +2144,16 @@ public class StatusBar extends SystemUI implements DemoMode,
+         if (subPanel != null) {
+             mQSPanel.openDetails(subPanel);
+         }
+-        mNotificationPanelViewController.expandWithQs();
++        if (PhoneStatusBarView.KINDLE_FLAT_PANEL) {
++            android.content.Intent qp = new android.content.Intent(
++                    mContext, com.android.systemui.duet.DuetQuickPanelActivity.class);
++            qp.addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK
++                    | android.content.Intent.FLAG_ACTIVITY_NO_ANIMATION
++                    | android.content.Intent.FLAG_ACTIVITY_SINGLE_TOP);
++            mContext.startActivityAsUser(qp, android.os.UserHandle.CURRENT);
++        } else {
++            mNotificationPanelViewController.expandWithQs();
++        }
+ 
+         if (false) postStartTracing();
+     }
+@@ -2644,8 +2657,9 @@ public class StatusBar extends SystemUI implements DemoMode,
+ 
+         final boolean afterKeyguardGone = mActivityIntentHelper.wouldLaunchResolverActivity(
+                 intent, mLockscreenUserManager.getCurrentUserId());
++        final AssistManager assistManager = mAssistManagerLazy.get();
+         Runnable runnable = () -> {
+-            mAssistManagerLazy.get().hideAssist();
++            assistManager.hideAssist();
+             intent.setFlags(
+                     Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TOP);
+             intent.addFlags(flags);
+diff --git a/packages/SystemUI/src/com/android/systemui/statusbar/policy/KeyButtonDrawable.java b/packages/SystemUI/src/com/android/systemui/statusbar/policy/KeyButtonDrawable.java
+index 23d03a4b..d5495566 100644
+--- a/packages/SystemUI/src/com/android/systemui/statusbar/policy/KeyButtonDrawable.java
++++ b/packages/SystemUI/src/com/android/systemui/statusbar/policy/KeyButtonDrawable.java
+@@ -120,8 +120,15 @@ public class KeyButtonDrawable extends Drawable {
+ 
+     public void setDarkIntensity(float intensity) {
+         mState.mDarkIntensity = intensity;
+-        final int color = (int) ArgbEvaluator.getInstance()
+-                .evaluate(intensity, mState.mLightColor, mState.mDarkColor);
++        final int color;
++        if (android.os.SystemProperties.getBoolean("ro.kindle.flat_quick_panel", false)) {
++            // The E-Ink bars are opaque white; SettingsLib's dark single-tone color is
++            // 60% black and looked translucent, so use solid black.
++            color = 0xFF000000;
++        } else {
++            color = (int) ArgbEvaluator.getInstance()
++                    .evaluate(intensity, mState.mLightColor, mState.mDarkColor);
++        }
+         updateShadowAlpha();
+         setColorFilter(new PorterDuffColorFilter(color, Mode.SRC_ATOP));
+     }
+diff --git a/packages/SystemUI/src/com/android/systemui/statusbar/policy/KeyButtonRipple.java b/packages/SystemUI/src/com/android/systemui/statusbar/policy/KeyButtonRipple.java
+index 2d8784dc..46edfe39 100644
+--- a/packages/SystemUI/src/com/android/systemui/statusbar/policy/KeyButtonRipple.java
++++ b/packages/SystemUI/src/com/android/systemui/statusbar/policy/KeyButtonRipple.java
+@@ -142,6 +142,7 @@ public class KeyButtonRipple extends Drawable {
+ 
+     @Override
+     public void draw(Canvas canvas) {
++        if (!android.util.StateSet.PRESS_FEEDBACK) return;
+         mSupportHardware = canvas.isHardwareAccelerated();
+         if (mSupportHardware) {
+             drawHardware((RecordingCanvas) canvas);
+@@ -240,6 +241,7 @@ public class KeyButtonRipple extends Drawable {
+     }
+ 
+     public void setPressed(boolean pressed) {
++        if (!android.util.StateSet.PRESS_FEEDBACK) pressed = false;
+         if (mDark != mLastDark && pressed) {
+             mRipplePaint = null;
+             mLastDark = mDark;
+diff --git a/services/core/java/com/android/server/am/ActivityManagerService.java b/services/core/java/com/android/server/am/ActivityManagerService.java
+index 8219673f..906b41aa 100644
+--- a/services/core/java/com/android/server/am/ActivityManagerService.java
++++ b/services/core/java/com/android/server/am/ActivityManagerService.java
+@@ -5621,8 +5621,7 @@ public class ActivityManagerService extends IActivityManager.Stub
+             maybeLogUserspaceRebootEvent();
+             mUserController.scheduleStartProfiles();
+         }
+-        // UART is on if init's console service is running, send a warning notification.
+-        showConsoleNotificationIfActive();
++        // Suppressed on Kindle Oasis: console notification
+ 
+         t.traceEnd();
+     }
+diff --git a/services/core/java/com/android/server/display/DisplayPowerController.java b/services/core/java/com/android/server/display/DisplayPowerController.java
+index 9411c562..28a42b83 100644
+--- a/services/core/java/com/android/server/display/DisplayPowerController.java
++++ b/services/core/java/com/android/server/display/DisplayPowerController.java
+@@ -996,7 +996,8 @@ final class DisplayPowerController implements AutomaticBrightnessController.Call
+ 
+         // Apply dimming by at least some minimum amount when user activity
+         // timeout is about to expire.
+-        if (mPowerRequest.policy == DisplayPowerRequest.POLICY_DIM) {
++        if (mPowerRequest.policy == DisplayPowerRequest.POLICY_DIM
++                && !android.os.SystemProperties.getBoolean("ro.kindle.dim_keeps_frontlight", false)) {
+             if (brightnessState > mScreenBrightnessRangeMinimum) {
+                 brightnessState = Math.max(Math.min(brightnessState
+                                 - SCREEN_DIM_MINIMUM_REDUCTION_FLOAT,
+diff --git a/services/core/java/com/android/server/policy/PhoneWindowManager.java b/services/core/java/com/android/server/policy/PhoneWindowManager.java
+index 82a65d75..03f73fa2 100644
+--- a/services/core/java/com/android/server/policy/PhoneWindowManager.java
++++ b/services/core/java/com/android/server/policy/PhoneWindowManager.java
+@@ -525,6 +525,56 @@ public class PhoneWindowManager implements WindowManagerPolicy {
+     // TODO(b/111361251): Remove default when the dependencies are multi-display ready.
+     Display mDefaultDisplay;
+     DisplayRotation mDefaultDisplayRotation;
++    private boolean mKindlePageUpDown;
++    private boolean mKindlePageDownDown;
++    private boolean mKindleChordConsumed;
++
++    private long handleKindlePageKey(KeyEvent event, int keyCode, boolean down,
++            int repeatCount, boolean canceled) {
++        if (down && repeatCount == 0 && mPowerManagerInternal != null) {
++            mPowerManagerInternal.powerHint(2, 0); // POWER_HINT_INTERACTION
++        }
++        if (keyCode == KeyEvent.KEYCODE_PAGE_UP) mKindlePageUpDown = down && !canceled;
++        if (keyCode == KeyEvent.KEYCODE_PAGE_DOWN) mKindlePageDownDown = down && !canceled;
++        if (mKindlePageUpDown && mKindlePageDownDown) {
++            if (!mKindleChordConsumed) {
++                mKindleChordConsumed = true;
++                com.android.server.wm.KindleEinkManager.triggerFullRefresh();
++            }
++            return -1;
++        }
++        if (mKindleChordConsumed) {
++            if (!mKindlePageUpDown && !mKindlePageDownDown) mKindleChordConsumed = false;
++            return -1;
++        }
++        final ContentResolver cr = mContext.getContentResolver();
++        final boolean autoSwap = Settings.System.getIntForUser(
++                cr, "kindle_page_key_auto_rotate", 1, UserHandle.USER_CURRENT) != 0;
++        final boolean userInvert = Settings.System.getIntForUser(
++                cr, "kindle_page_key_inverted", 0, UserHandle.USER_CURRENT) != 0;
++        final boolean asVolume = Settings.System.getIntForUser(
++                cr, "kindle_page_key_as_volume", 0, UserHandle.USER_CURRENT) != 0;
++        boolean rotFlip = false;
++        if (autoSwap && mDefaultDisplayRotation != null) {
++            final int rot = mDefaultDisplayRotation.getRotation();
++            rotFlip = (rot == android.view.Surface.ROTATION_180 || rot == android.view.Surface.ROTATION_270);
++        }
++        final boolean flip = rotFlip ^ userInvert;
++        if (!flip && !asVolume) return 0;
++        boolean isUp = (keyCode == KeyEvent.KEYCODE_PAGE_UP);
++        if (flip) isUp = !isUp;
++        final int newCode = asVolume
++                ? (isUp ? KeyEvent.KEYCODE_VOLUME_UP : KeyEvent.KEYCODE_VOLUME_DOWN)
++                : (isUp ? KeyEvent.KEYCODE_PAGE_UP : KeyEvent.KEYCODE_PAGE_DOWN);
++        final KeyEvent remapped = new KeyEvent(
++                event.getDownTime(), event.getEventTime(), event.getAction(),
++                newCode, event.getRepeatCount(), event.getMetaState(),
++                android.view.KeyCharacterMap.VIRTUAL_KEYBOARD, event.getScanCode(),
++                event.getFlags() | KeyEvent.FLAG_FROM_SYSTEM, event.getSource());
++        android.hardware.input.InputManager.getInstance().injectInputEvent(
++                remapped, android.hardware.input.InputManager.INJECT_INPUT_EVENT_MODE_ASYNC);
++        return -1;
++    }
+     DisplayPolicy mDefaultDisplayPolicy;
+ 
+     // What we do when the user long presses on home
+@@ -2562,6 +2612,11 @@ public class PhoneWindowManager implements WindowManagerPolicy {
+             Log.d(TAG, "interceptKeyTi keyCode=" + keyCode + " down=" + down + " repeatCount="
+                     + repeatCount + " keyguardOn=" + keyguardOn + " canceled=" + canceled);
+         }
++        if ((keyCode == KeyEvent.KEYCODE_PAGE_UP || keyCode == KeyEvent.KEYCODE_PAGE_DOWN)
++                && event.getDeviceId() != android.view.KeyCharacterMap.VIRTUAL_KEYBOARD) {
++            long kRes = handleKindlePageKey(event, keyCode, down, repeatCount, canceled);
++            if (kRes != 0) return kRes;
++        }
+ 
+         // If we think we might have a volume down & power key chord on the way
+         // but we're not sure, then tell the dispatcher to wait a little while and
+diff --git a/services/core/java/com/android/server/wm/ActivityTaskManagerService.java b/services/core/java/com/android/server/wm/ActivityTaskManagerService.java
+index f1ce847d..22a8c1ac 100644
+--- a/services/core/java/com/android/server/wm/ActivityTaskManagerService.java
++++ b/services/core/java/com/android/server/wm/ActivityTaskManagerService.java
+@@ -738,6 +738,7 @@ public class ActivityTaskManagerService extends IActivityTaskManager.Stub {
+     }
+ 
+     public void onSystemReady() {
++        KindleEinkManager.init(mContext, mH);
+         synchronized (mGlobalLock) {
+             final PackageManager pm = mContext.getPackageManager();
+             mHasHeavyWeightFeature = pm.hasSystemFeature(FEATURE_CANT_SAVE_STATE);
+@@ -5456,6 +5457,9 @@ public class ActivityTaskManagerService extends IActivityTaskManager.Stub {
+ 
+     /** Update AMS states when an activity is resumed. */
+     void setResumedActivityUncheckLocked(ActivityRecord r, String reason) {
++        if (r != null && r.packageName != null) {
++            KindleEinkManager.onForegroundPackageChanged(r.packageName);
++        }
+         final Task task = r.getTask();
+         if (task.isActivityTypeStandard()) {
+             if (mCurAppTimeTracker != r.appTimeTracker) {
+diff --git a/services/core/java/com/android/server/wm/DisplayPolicy.java b/services/core/java/com/android/server/wm/DisplayPolicy.java
+index 8a01d90b..c9714538 100644
+--- a/services/core/java/com/android/server/wm/DisplayPolicy.java
++++ b/services/core/java/com/android/server/wm/DisplayPolicy.java
+@@ -159,6 +159,7 @@ import android.view.InputChannel;
+ import android.view.InputDevice;
+ import android.view.InputEvent;
+ import android.view.InputEventReceiver;
++import android.view.InputMonitor;
+ import android.view.InsetsFlags;
+ import android.view.InsetsSource;
+ import android.view.InsetsState;
+@@ -167,6 +168,7 @@ import android.view.MotionEvent;
+ import android.view.PointerIcon;
+ import android.view.Surface;
+ import android.view.View;
++import android.view.ViewConfiguration;
+ import android.view.ViewRootImpl;
+ import android.view.WindowInsets.Side;
+ import android.view.WindowInsets.Side.InsetsSide;
+@@ -400,6 +402,13 @@ public class DisplayPolicy {
+     @VisibleForTesting
+     InputConsumer mInputConsumer = null;
+ 
++    private InputMonitor mKindleNavMonitor;
++    private InputEventReceiver mKindleNavReceiver;
++    private boolean mKindleNavTracking;
++    private boolean mKindleNavPilfered;
++    private float mKindleNavDownX, mKindleNavDownY;
++    private long mKindleNavDownTime;
++
+     private PointerLocationView mPointerLocationView;
+ 
+     /**
+@@ -497,6 +506,19 @@ public class DisplayPolicy {
+                 new SystemGesturesPointerEventListener.Callbacks() {
+                     @Override
+                     public void onSwipeFromTop() {
++                        if (android.os.SystemProperties.getBoolean("ro.kindle.flat_quick_panel", false)) {
++                            try {
++                                android.content.Intent qp = new android.content.Intent();
++                                qp.setClassName("com.android.systemui",
++                                        "com.android.systemui.duet.DuetQuickPanelActivity");
++                                qp.addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK
++                                        | android.content.Intent.FLAG_ACTIVITY_NO_ANIMATION
++                                        | android.content.Intent.FLAG_ACTIVITY_SINGLE_TOP);
++                                mContext.startActivityAsUser(qp, android.os.UserHandle.CURRENT);
++                            } catch (Exception ignored) {
++                            }
++                            return;
++                        }
+                         synchronized (mLock) {
+                             if (mStatusBar != null) {
+                                 requestTransientBars(mStatusBar);
+@@ -647,11 +669,81 @@ public class DisplayPolicy {
+ 
+     void systemReady() {
+         mSystemGestures.systemReady();
++        initKindleNavGestureMonitor();
+         if (mService.mPointerLocationEnabled) {
+             setPointerLocationEnabled(true);
+         }
+     }
+ 
++    private void initKindleNavGestureMonitor() {
++        if (!android.os.SystemProperties.getBoolean("ro.kindle.immersive_bars", false)
++                || !mDisplayContent.isDefaultDisplay) {
++            return;
++        }
++        try {
++            mKindleNavMonitor = InputManager.getInstance().monitorGestureInput(
++                    "kindle-nav-swipe", getDisplayId());
++            mKindleNavReceiver = new InputEventReceiver(mKindleNavMonitor.getInputChannel(),
++                    mHandler.getLooper()) {
++                @Override
++                public void onInputEvent(InputEvent event) {
++                    if (event instanceof MotionEvent) {
++                        handleKindleNavGesture((MotionEvent) event);
++                    }
++                    finishInputEvent(event, false /* handled */);
++                }
++            };
++        } catch (Throwable t) {
++            Slog.w(TAG, "Unable to monitor bottom nav swipe", t);
++        }
++    }
++
++    private void handleKindleNavGesture(MotionEvent event) {
++        final int action = event.getActionMasked();
++        if (action == MotionEvent.ACTION_DOWN) {
++            final int height = mDisplayContent.getBounds().height();
++            final int start = mContext.getResources().getDimensionPixelSize(
++                    com.android.internal.R.dimen.status_bar_height);
++            mKindleNavTracking = event.getY() >= height - Math.max(start, 1);
++            mKindleNavPilfered = false;
++            mKindleNavDownX = event.getX();
++            mKindleNavDownY = event.getY();
++            mKindleNavDownTime = event.getEventTime();
++            return;
++        }
++        if (action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_CANCEL) {
++            mKindleNavTracking = false;
++            mKindleNavPilfered = false;
++            return;
++        }
++        if (action != MotionEvent.ACTION_MOVE || !mKindleNavTracking || mKindleNavPilfered) {
++            return;
++        }
++        final long elapsed = event.getEventTime() - mKindleNavDownTime;
++        final float dx = Math.abs(event.getX() - mKindleNavDownX);
++        final float dy = mKindleNavDownY - event.getY();
++        final int slop = Math.max(6, ViewConfiguration.get(mContext).getScaledTouchSlop() / 2);
++        if (elapsed > 500) {
++            mKindleNavTracking = false;
++        } else if (dy > slop && dy > dx) {
++            mKindleNavTracking = false;
++            mKindleNavPilfered = true;
++            if (mKindleNavMonitor != null) {
++                try {
++                    mKindleNavMonitor.pilferPointers();
++                } catch (Throwable ignored) {
++                }
++            }
++            synchronized (mLock) {
++                if (mNavigationBar != null && mNavigationBarPosition == NAV_BAR_BOTTOM) {
++                    requestTransientBars(mNavigationBar);
++                }
++            }
++        } else if (dx > slop * 2) {
++            mKindleNavTracking = false;
++        }
++    }
++
+     private int getDisplayId() {
+         return mDisplayContent.getDisplayId();
+     }
+@@ -1611,6 +1703,8 @@ public class DisplayPolicy {
+                 ? requestedState.getSourceOrDefaultVisibility(ITYPE_NAVIGATION_BAR)
+                 : InsetsState.getDefaultVisibility(ITYPE_NAVIGATION_BAR);
+         final boolean showBarsByTouch = navControllingWin != null
++                // kindleImmersiveBars: never install the full-screen touch-to-show-nav input consumer
++                && !android.os.SystemProperties.getBoolean("ro.kindle.immersive_bars", false)
+                 && navControllingWin.mAttrs.insetsFlags.behavior == BEHAVIOR_SHOW_BARS_BY_TOUCH;
+         // When the navigation bar isn't visible, we put up a fake input window to catch all
+         // touch events. This way we can detect when the user presses anywhere to bring back the
+@@ -3230,6 +3324,17 @@ public class DisplayPolicy {
+                 return;
+             }
+ 
++            // kindleForceHiddenBarsTransient: status bar is never shown; bottom swipe
++            // reveals only the navigation bar as a transient overlay (no app relayout).
++            if (android.os.SystemProperties.getBoolean("ro.kindle.immersive_bars", false)) {
++                if (swipeTarget == mNavigationBar) {
++                    mDisplayContent.getInsetsPolicy().showTransient(IntArray.wrap(
++                            new int[]{ITYPE_NAVIGATION_BAR}));
++                }
++                mImmersiveModeConfirmation.confirmCurrentPrompt();
++                return;
++            }
++
+             if (swipeTarget == mNavigationBar
+                     && !getInsetsPolicy().isHidden(ITYPE_NAVIGATION_BAR)) {
+                 // Don't show status bar when swiping on already visible navigation bar.
+diff --git a/services/core/java/com/android/server/wm/DisplayRotation.java b/services/core/java/com/android/server/wm/DisplayRotation.java
+index 37ecee8e..38642a8b 100644
+--- a/services/core/java/com/android/server/wm/DisplayRotation.java
++++ b/services/core/java/com/android/server/wm/DisplayRotation.java
+@@ -352,7 +352,7 @@ public class DisplayRotation {
+     }
+ 
+     @Surface.Rotation
+-    int getRotation() {
++    public int getRotation() {
+         return mRotation;
+     }
+ 
+@@ -1071,12 +1071,20 @@ public class DisplayRotation {
+             return mUserRotation;
+         }
+ 
++        final boolean kindleFlipOnly = android.os.SystemProperties.getBoolean(
++                "ro.kindle.rotation_flip_only", false); // KINDLE_FLIP_ONLY
+         int sensorRotation = mOrientationListener != null
+                 ? mOrientationListener.getProposedRotation() // may be -1
+                 : -1;
+         if (sensorRotation < 0) {
+             sensorRotation = lastRotation;
+         }
++        if (kindleFlipOnly && (sensorRotation == Surface.ROTATION_90
++                || sensorRotation == Surface.ROTATION_270)) {
++            sensorRotation = (lastRotation == Surface.ROTATION_0
++                    || lastRotation == Surface.ROTATION_180)
++                    ? lastRotation : mPortraitRotation;
++        }
+ 
+         final int lidState = mDisplayPolicy.getLidState();
+         final int dockMode = mDisplayPolicy.getDockMode();
+@@ -1129,6 +1137,14 @@ public class DisplayRotation {
+             // and ignored any orientation lock that the user has set (this conditional
+             // should remain above the ORIENTATION_LOCKED conditional below).
+             preferredRotation = mPortraitRotation;
++        } else if (kindleFlipOnly && mSupportAutoRotation
++                && mUserRotationMode == WindowManagerPolicy.USER_ROTATION_FREE
++                && (orientation == ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
++                        || orientation == ActivityInfo.SCREEN_ORIENTATION_NOSENSOR)) {
++            // KINDLE_FORCE_GRIP_PORTRAIT: every screen follows 0/180 grip on Oasis
++            preferredRotation = (sensorRotation == Surface.ROTATION_0
++                    || sensorRotation == Surface.ROTATION_180)
++                    ? sensorRotation : lastRotation;
+         } else if (orientation == ActivityInfo.SCREEN_ORIENTATION_LOCKED) {
+             // Application just wants to remain locked in the last rotation.
+             preferredRotation = lastRotation;
+diff --git a/services/core/java/com/android/server/wm/InsetsPolicy.java b/services/core/java/com/android/server/wm/InsetsPolicy.java
+index 254356d6..7b7d25b5 100644
+--- a/services/core/java/com/android/server/wm/InsetsPolicy.java
++++ b/services/core/java/com/android/server/wm/InsetsPolicy.java
+@@ -388,7 +388,8 @@ class InsetsPolicy {
+ 
+         InsetsPolicyAnimationControlListener(boolean show, Runnable finishCallback, int types) {
+ 
+-            super(show, false /* hasCallbacks */, types, false /* disable */,
++            // kindleInstantTransientBars: zero-animation E-Ink transient show/hide
++            super(show, false /* hasCallbacks */, types, true /* disable */,
+                     (int) (mDisplayContent.getDisplayMetrics().density * FLOATING_IME_BOTTOM_INSET
+                             + 0.5f));
+             mFinishCallback = finishCallback;
+diff --git a/services/core/java/com/android/server/wm/InsetsSourceProvider.java b/services/core/java/com/android/server/wm/InsetsSourceProvider.java
+index 8e6a2656..cebbabbc 100644
+--- a/services/core/java/com/android/server/wm/InsetsSourceProvider.java
++++ b/services/core/java/com/android/server/wm/InsetsSourceProvider.java
+@@ -84,10 +84,24 @@ class InsetsSourceProvider {
+ 
+     private final boolean mControllable;
+ 
++    private static boolean kindleForceHidden(int type) {
++        return (type == ITYPE_STATUS_BAR || type == ITYPE_NAVIGATION_BAR)
++                && android.os.SystemProperties.getBoolean("ro.kindle.immersive_bars", false);
++    }
++
++    private boolean defaultClientVisibility() {
++        return kindleForceHidden(mSource.getType())
++                ? false : InsetsState.getDefaultVisibility(mSource.getType());
++    }
++
+     InsetsSourceProvider(InsetsSource source, InsetsStateController stateController,
+             DisplayContent displayContent) {
+-        mClientVisible = InsetsState.getDefaultVisibility(source.getType());
++        mClientVisible = kindleForceHidden(source.getType())
++                ? false : InsetsState.getDefaultVisibility(source.getType());
+         mSource = source;
++        if (kindleForceHidden(source.getType())) {
++            mSource.setVisible(false);
++        }
+         mDisplayContent = displayContent;
+         mStateController = stateController;
+         mFakeControl = new InsetsSourceControl(source.getType(), null /* leash */,
+@@ -271,12 +285,12 @@ class InsetsSourceProvider {
+         if (target == null) {
+             // Cancelling the animation will invoke onAnimationCancelled, resetting all the fields.
+             mWin.cancelAnimation();
+-            setClientVisible(InsetsState.getDefaultVisibility(mSource.getType()));
++            setClientVisible(defaultClientVisibility());
+             return;
+         }
+         mAdapter = new ControlAdapter();
+         if (getSource().getType() == ITYPE_IME) {
+-            setClientVisible(InsetsState.getDefaultVisibility(mSource.getType()));
++            setClientVisible(defaultClientVisibility());
+         }
+         final Transaction t = mDisplayContent.getPendingTransaction();
+         mWin.startAnimation(t, mAdapter, !mClientVisible /* hidden */,
+@@ -486,7 +500,7 @@ class InsetsSourceProvider {
+                 mControl = null;
+                 mControlTarget = null;
+                 mAdapter = null;
+-                setClientVisible(InsetsState.getDefaultVisibility(mSource.getType()));
++                setClientVisible(defaultClientVisibility());
+                 ProtoLog.i(WM_DEBUG_IME,
+                         "ControlAdapter onAnimationCancelled mSource: %s mControlTarget: %s",
+                         mSource, mControlTarget);
+diff --git a/services/core/java/com/android/server/wm/KindleEinkManager.java b/services/core/java/com/android/server/wm/KindleEinkManager.java
+new file mode 100644
+index 00000000..9e57ce1f
+--- /dev/null
++++ b/services/core/java/com/android/server/wm/KindleEinkManager.java
+@@ -0,0 +1,156 @@
++// SPDX-License-Identifier: Apache-2.0
++package com.android.server.wm;
++
++import android.content.ContentResolver;
++import android.content.Context;
++import android.database.ContentObserver;
++import android.net.Uri;
++import android.os.Handler;
++import android.os.SystemProperties;
++import android.os.UserHandle;
++import android.provider.Settings;
++import android.text.TextUtils;
++import android.util.Slog;
++
++import java.util.HashMap;
++import java.util.Map;
++
++/**
++ * Manages global and per-app E-Ink display profiles for Amazon Kindle Oasis (duet).
++ * Publishes active profile values to sys.kindle.epd.* read by gralloc.duet and
++ * the native HWC 2.1 composer.
++ */
++public final class KindleEinkManager {
++    private static final String TAG = "KindleEinkManager";
++
++    public static final String SETTING_GLOBAL_PROFILE = "kindle_eink_global_profile";
++    public static final String SETTING_APP_PROFILES = "kindle_eink_app_profiles";
++    public static final String PROP_REFRESH_SEQ = "sys.kindle.epd.full_refresh_seq";
++
++    // Default: GL16 balanced (mode=1), dark=0, light=0, dither=auto(0), autoRefresh=10, anim=0ms
++    private static final String DEFAULT_PROFILE = "1,0,0,1,10,0";
++    private static final String DOCUMENTS_UI_PACKAGE = "com.android.documentsui";
++
++    private static volatile KindleEinkManager sInstance;
++
++    private final Context mContext;
++    private final Object mLock = new Object();
++    private String mGlobalProfile = DEFAULT_PROFILE;
++    private final Map<String, String> mAppProfiles = new HashMap<>();
++    private String mCurrentPackage = "";
++
++    private KindleEinkManager(Context context, Handler handler) {
++        mContext = context;
++        reloadLocked();
++        ContentResolver cr = context.getContentResolver();
++        ContentObserver obs = new ContentObserver(handler) {
++            @Override
++            public void onChange(boolean selfChange, Uri uri) {
++                synchronized (mLock) {
++                    reloadLocked();
++                    applyLocked(mCurrentPackage);
++                }
++            }
++        };
++        cr.registerContentObserver(Settings.System.getUriFor(SETTING_GLOBAL_PROFILE),
++                false, obs, UserHandle.USER_ALL);
++        cr.registerContentObserver(Settings.System.getUriFor(SETTING_APP_PROFILES),
++                false, obs, UserHandle.USER_ALL);
++        synchronized (mLock) {
++            applyLocked("");
++        }
++    }
++
++    public static void init(Context context, Handler handler) {
++        if (sInstance == null && context != null) {
++            sInstance = new KindleEinkManager(context, handler);
++        }
++    }
++
++    public static void onForegroundPackageChanged(String packageName) {
++        KindleEinkManager inst = sInstance;
++        if (inst == null || TextUtils.isEmpty(packageName)) return;
++        synchronized (inst.mLock) {
++            if (packageName.equals(inst.mCurrentPackage)) return;
++            inst.mCurrentPackage = packageName;
++            inst.applyLocked(packageName);
++        }
++    }
++
++    public static void triggerFullRefresh() {
++        try {
++            int seq = SystemProperties.getInt(PROP_REFRESH_SEQ, 0) + 1;
++            SystemProperties.set(PROP_REFRESH_SEQ, Integer.toString(seq));
++        } catch (RuntimeException e) {
++            Slog.w(TAG, "Failed to bump " + PROP_REFRESH_SEQ, e);
++        }
++    }
++
++    private void reloadLocked() {
++        ContentResolver cr = mContext.getContentResolver();
++        String global = Settings.System.getStringForUser(
++                cr, SETTING_GLOBAL_PROFILE, UserHandle.USER_CURRENT);
++        mGlobalProfile = TextUtils.isEmpty(global) ? DEFAULT_PROFILE : global;
++
++        mAppProfiles.clear();
++        String raw = Settings.System.getStringForUser(
++                cr, SETTING_APP_PROFILES, UserHandle.USER_CURRENT);
++        if (!TextUtils.isEmpty(raw)) {
++            for (String entry : raw.split(";")) {
++                int eq = entry.indexOf('=');
++                if (eq > 0 && eq + 1 < entry.length()) {
++                    mAppProfiles.put(entry.substring(0, eq).trim(),
++                            entry.substring(eq + 1).trim());
++                }
++            }
++        }
++    }
++
++    private void applyLocked(String pkg) {
++        String spec = mAppProfiles.get(pkg);
++        if (TextUtils.isEmpty(spec)) {
++            if (DOCUMENTS_UI_PACKAGE.equals(pkg)) {
++                // Folder navigation emits many partial updates; periodic GC16 tile
++                // clearing every 10 updates made the Files app flash/flicker. Keep the
++                // global grey-level mode but skip automatic GC16 clears in this app
++                // (the user can still trigger a full refresh manually).
++                String[] g = mGlobalProfile.split(",");
++                spec = parseInt(g, 0, 1) + "," + parseInt(g, 1, 0) + ","
++                        + parseInt(g, 2, 0) + "," + parseInt(g, 3, 0) + ",0,0";
++            } else {
++                spec = mGlobalProfile;
++            }
++        }
++        String[] parts = spec.split(",");
++        int mode = parseInt(parts, 0, 1);
++        int dark = parseInt(parts, 1, 0);
++        int light = parseInt(parts, 2, 0);
++        int dither = parseInt(parts, 3, 0);
++        int autoRefresh = parseInt(parts, 4, 10);
++        int animMs = parseInt(parts, 5, 0);
++
++        setProp("sys.kindle.epd.active_mode", mode);
++        setProp("sys.kindle.epd.dark_enhance", dark);
++        setProp("sys.kindle.epd.light_filter", light);
++        setProp("sys.kindle.epd.dither_mode", dither);
++        setProp("sys.kindle.epd.auto_refresh_count", autoRefresh);
++        setProp("sys.kindle.epd.anim_filter_ms", animMs);
++    }
++
++    private static int parseInt(String[] arr, int idx, int def) {
++        if (idx >= arr.length) return def;
++        try {
++            return Integer.parseInt(arr[idx].trim());
++        } catch (NumberFormatException e) {
++            return def;
++        }
++    }
++
++    private static void setProp(String key, int val) {
++        try {
++            SystemProperties.set(key, Integer.toString(val));
++        } catch (RuntimeException e) {
++            Slog.w(TAG, "Failed to set " + key, e);
++        }
++    }
++}
+diff --git a/services/core/java/com/android/server/wm/PolicyControl.java b/services/core/java/com/android/server/wm/PolicyControl.java
+index 0f92bc83..c9c300f0 100644
+--- a/services/core/java/com/android/server/wm/PolicyControl.java
++++ b/services/core/java/com/android/server/wm/PolicyControl.java
+@@ -112,6 +112,9 @@ class PolicyControl {
+     }
+ 
+     static boolean disableImmersiveConfirmation(String pkg) {
++        if (android.os.SystemProperties.getBoolean("ro.kindle.immersive_bars", false)) {
++            return true;
++        }
+         return (sImmersivePreconfirmationsFilter != null
+                 && sImmersivePreconfirmationsFilter.matches(pkg))
+                 || ActivityManager.isRunningInTestHarness();
+diff --git a/services/core/java/com/android/server/wm/WindowManagerService.java b/services/core/java/com/android/server/wm/WindowManagerService.java
+index 9cf17e4e..0f779459 100644
+--- a/services/core/java/com/android/server/wm/WindowManagerService.java
++++ b/services/core/java/com/android/server/wm/WindowManagerService.java
+@@ -5602,8 +5602,10 @@ public class WindowManagerService extends IWindowManager.Stub
+         final int originalRotation = overrideOriginalRotation != ROTATION_UNDEFINED
+                 ? overrideOriginalRotation
+                 : displayContent.getDisplayInfo().rotation;
+-        displayContent.setRotationAnimation(new ScreenRotationAnimation(displayContent,
+-                originalRotation));
++        if (getTransitionAnimationScaleLocked() != 0) {
++            displayContent.setRotationAnimation(new ScreenRotationAnimation(displayContent,
++                    originalRotation));
++        }
+     }
+ 
+     void stopFreezingDisplayLocked() {
+diff --git a/services/core/java/com/android/server/wm/WindowState.java b/services/core/java/com/android/server/wm/WindowState.java
+index 69275868..9c650ea0 100644
+--- a/services/core/java/com/android/server/wm/WindowState.java
++++ b/services/core/java/com/android/server/wm/WindowState.java
+@@ -19,6 +19,7 @@ package com.android.server.wm;
+ import static android.app.ActivityTaskManager.INVALID_TASK_ID;
+ import static android.app.AppOpsManager.MODE_ALLOWED;
+ import static android.app.AppOpsManager.MODE_DEFAULT;
++import static android.app.AppOpsManager.OP_SYSTEM_ALERT_WINDOW;
+ import static android.app.AppOpsManager.OP_NONE;
+ import static android.app.WindowConfiguration.ACTIVITY_TYPE_DREAM;
+ import static android.app.WindowConfiguration.ACTIVITY_TYPE_HOME;
+@@ -3111,8 +3112,15 @@ class WindowState extends WindowContainer<WindowState> implements WindowManagerP
+         if (mAppOpVisibility) {
+             // There is a race between the check and the finish calls but this is fine
+             // as this would mean we will get another change callback and will reconcile.
+-            int mode = mWmService.mAppOps.checkOpNoThrow(mAppOp, uid, packageName);
+-            if (mode != MODE_ALLOWED && mode != MODE_DEFAULT) {
++            final int mode = mWmService.mAppOps.checkOpNoThrow(mAppOp, uid, packageName);
++            final boolean allowed = (mode == MODE_ALLOWED)
++                    || (mAppOp != OP_SYSTEM_ALERT_WINDOW && mode == MODE_DEFAULT)
++                    || (mAppOp == OP_SYSTEM_ALERT_WINDOW && mode == MODE_DEFAULT
++                            && mWmService.mContext.checkPermission(
++                                    android.Manifest.permission.SYSTEM_ALERT_WINDOW,
++                                    mSession.mPid, uid)
++                            == android.content.pm.PackageManager.PERMISSION_GRANTED);
++            if (!allowed) {
+                 mWmService.mAppOps.finishOp(mAppOp, uid, packageName, null /* featureId */);
+                 setAppOpVisibilityLw(false);
+             }
+@@ -5348,7 +5356,9 @@ class WindowState extends WindowContainer<WindowState> implements WindowManagerP
+         if (!mAnimatingExit && mAppDied) {
+             mIsDimming = true;
+             getDimmer().dimAbove(getSyncTransaction(), this, DEFAULT_DIM_AMOUNT_DEAD_WINDOW);
+-        } else if ((mAttrs.flags & FLAG_DIM_BEHIND) != 0 && isVisibleNow() && !mHidden) {
++        } else if ((mAttrs.flags & FLAG_DIM_BEHIND) != 0
++                && !android.os.SystemProperties.getBoolean("ro.kindle.eink_windows", false)
++                && isVisibleNow() && !mHidden) {
+             // Only show a dim behind when the following is satisfied:
+             // 1. The window has the flag FLAG_DIM_BEHIND
+             // 2. The WindowToken is not hidden so dims aren't shown when the window is exiting.

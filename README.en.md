@@ -1,0 +1,80 @@
+# kindle-oasis-android11
+
+An unofficial personal port that boots Android 11 (AOSP 11) on the Kindle Oasis 1 (8th generation, 2016, codename `duet`, firmware 5.16.2.1.1).
+
+> **Requires an already jailbroken device.** You need a Kindle Oasis 1 that is already jailbroken (e.g. Winterbreak or another `sh_integration`-based jailbreak) so that scripts in `documents/` can be opened from the Kindle library. This repository does not include a jailbreak or instructions to jailbreak. Not affiliated with Amazon, Google, RIDI, or LineageOS. Use at your own risk.
+
+Korean: [README.md](README.md)
+
+## Public release
+
+The public build contains only license-clean components:
+
+- No stock Amazon splash image, fonts, or screensaver artwork
+- No Broadcom Wi-Fi/Bluetooth firmware, NVRAM, or HCD files
+- No Android robot icon (Google trademark); the splash uses our own generic gear icon
+- No restricted third-party APKs; the public image uses AOSP `Launcher3Go` (home) and `Browser2` instead
+  - Readblio (PolyForm Strict 1.0.0, redistribution not allowed), Dropship (no public redistribution license), and EinkBro (GPLv3) are not shipped
+- Device-owned data (firmware, panel waveform, MAC, storage layout, optional stock splash compositing) is read at run time from the user's own stock KindleOS (BYOD), see [docs/BYOD.md](docs/BYOD.md)
+
+## Installation
+
+### Requirements
+
+- Kindle Oasis 1 (8th gen, `duet`), stock firmware `5.16.2.1.1`
+- **Already jailbroken** (Winterbreak etc.; not included here)
+- Computer, USB cable, ~2.6 GiB free on the Kindle user store
+- Release files: `Android11-Duet.sh`, `system.img.gz`, `vendor.img.gz`, `data.img.gz`, `SHA256SUMS`
+
+### Steps
+
+1. Download the release files and verify them with `SHA256SUMS`.
+2. Decompress with 7-Zip or `gzip -d`.
+3. On the Kindle USB drive create `android11/` and copy `system.img`, `vendor.img`, and `data.img` (an empty data image; keep your existing `data.img` to upgrade).
+4. Copy `Android11-Duet.sh` to `documents/`.
+5. Eject, **unplug the USB cable** (a charger may stay connected; the launcher refuses a computer USB connection).
+6. Open **Android 11 Oasis** from the Kindle library. First boot takes about 1–3 minutes.
+7. To return to KindleOS, use the power menu (long-press power → Restart/Power off). Partitions and the bootloader are not modified.
+
+### Public build notes
+
+- Boot screen: our own gear icon + `AOSP` + `Android 11 · Linux 4.9.337-duet+` + RIDI-style five-dot loading animation on a white background.
+- Power menu: Android 10-style right-side white panel (`Power off` / `Restart`), no scrim, no animation, no GC16 flash.
+- E-Ink UI: hidden status bar, bottom 5-button navigation bar revealed only by a bottom-edge swipe, Quick Panel, frontlight 0–24, reduced motion/animations in Files.
+- The public launcher embeds no preinit Wi-Fi/SSH rootfs libraries, Wi-Fi credentials, or SSH keys; use Android's own Wi-Fi setup.
+- Apps: AOSP apps plus `KindleKeyboard`, `Launcher3Go`, and `Browser2` only.
+
+### Optional BYOD splash
+
+Generate a custom splash on a computer from your own KindleOS `/opt/amazon/low_level_screens/splash.png`:
+
+```bash
+python3 scripts/local-a11/byod-splash/apply_aosp_splash_patch.py \
+  --stock-splash splash.png --out-dir out
+```
+
+Put `out/boot-splash.raw` and `out/boot-dots.raw` into the Kindle's `android11/` folder; the public launcher prefers them on the next start.
+
+## BYOD data
+
+The launcher helper reads firmware/NVRAM/HCD, panel waveform, eMMC/FAT layout, and ATAGs from the running stock KindleOS, puts them in the handoff initramfs, and bind-mounts the firmware at `/vendor/firmware` for Android (see [docs/BYOD.md](docs/BYOD.md)).
+
+## Build
+
+See [docs/BUILD.md](docs/BUILD.md) (Korean). Public release hashes:
+
+| File | SHA-256 |
+|---|---|
+| `Android11-Duet.sh` | `1495c49f32e25926dfa19d0e1dae71f1d20726054424c0727063835e56876b97` |
+| `system.img` | `9b058f51d134d64bc8f56fd3c271e09be965cf51f3e647172cdd0ba778ee2eca` |
+| `vendor.img` | `faa554426b213a5a9778fbec7f28ac32b90defaca568688851eb4c7e55c67c55` |
+| `data.img` | `0a567be519ddbf85b5a8a159ce558a5aa063a0dd4816b02309888881b5e59864` |
+
+## License
+
+Project code and docs: Apache-2.0. Boot chain/kernel patches/launcher preinit: GPL-2.0-only. Third-party components and source offer: [THIRD_PARTY.en.md](THIRD_PARTY.en.md), full texts in `LICENSES/`.
+
+## Credits
+
+- [saya6k/kindle-oasis-oreo](https://github.com/saya6k/kindle-oasis-oreo) and [hbyxabc/readom](https://github.com/hbyxabc/readom) for the boot chain/handoff lineage
+- AOSP 11, Linux 4.9.337

@@ -1,0 +1,37 @@
+// SPDX-License-Identifier: Apache-2.0
+cc_binary {
+    name: "android.hardware.graphics.composer@2.1-service.duet",
+    vendor: true,
+    relative_install_path: "hw",
+    init_rc: ["android.hardware.graphics.composer@2.1-service.duet.rc"],
+    srcs: [
+        "DuetComposerHal.cpp",
+        "LumaCompose.cpp",
+    ],
+    static_libs: [
+        "libduet_epdc",
+    ],
+    header_libs: [
+        "android.hardware.graphics.composer@2.1-hal",
+        "android.hardware.graphics.composer@2.1-command-buffer",
+        "libhardware_headers",
+    ],
+    shared_libs: [
+        "android.hardware.graphics.composer@2.1",
+        "android.hardware.graphics.composer@2.1-resources",
+        "libbase",
+        "libbinder",
+        "libcutils",
+        "libfmq",
+        "libhardware",
+        "libhidlbase",
+        "liblog",
+        "libsync",
+        "libutils",
+    ],
+    cflags: [
+        "-O3",
+        "-Wall",
+        "-Wextra",
+    ],
+}

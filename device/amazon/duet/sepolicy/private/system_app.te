@@ -1,0 +1,2 @@
+# Allow Settings (KindleOasisSettingsActivity) to update E-Ink properties
+set_prop(system_app, kindle_epd_prop)

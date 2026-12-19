@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Kindle Oasis (duet) Settings overlay: hide features absent on Oasis 1 -->
+<resources>
+    <bool name="config_show_wifi_settings">true</bool>
+    <bool name="config_show_sim_info">false</bool>
+    <bool name="config_show_mobile_plan">false</bool>
+    <bool name="config_show_vibrate_when_ringing">false</bool>
+    <bool name="config_show_touch_sounds">false</bool>
+    <bool name="config_show_screen_locking_sounds">false</bool>
+    <bool name="config_show_charging_sounds">false</bool>
+    <bool name="config_show_wallpaper_attribution">false</bool>
+    <bool name="config_show_emergency_info_in_device_info">false</bool>
+    <bool name="config_show_regulatory_info">false</bool>
+    <bool name="config_show_manual">false</bool>
+    <bool name="config_night_light_suggestion_enabled">false</bool>
+</resources>

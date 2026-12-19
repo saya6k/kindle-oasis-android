@@ -1,0 +1,329 @@
+diff --git a/res/layout-sw720dp/column_headers.xml b/res/layout-sw720dp/column_headers.xml
+index 60be5dc..ed4bbfe 100644
+--- a/res/layout-sw720dp/column_headers.xml
++++ b/res/layout-sw720dp/column_headers.xml
+@@ -57,7 +57,7 @@
+                 android:focusable="true"
+                 android:gravity="center_vertical"
+                 android:orientation="horizontal"
+-                android:animateLayoutChanges="true">
++                android:animateLayoutChanges="false">
+ 
+                 <include layout="@layout/shared_cell_content" />
+             </com.android.documentsui.sorting.HeaderCell>
+@@ -71,7 +71,7 @@
+                 android:focusable="true"
+                 android:gravity="center_vertical"
+                 android:orientation="horizontal"
+-                android:animateLayoutChanges="true">
++                android:animateLayoutChanges="false">
+ 
+                 <include layout="@layout/shared_cell_content" />
+             </com.android.documentsui.sorting.HeaderCell>
+@@ -85,7 +85,7 @@
+                 android:focusable="true"
+                 android:gravity="center_vertical"
+                 android:orientation="horizontal"
+-                android:animateLayoutChanges="true">
++                android:animateLayoutChanges="false">
+ 
+                 <include layout="@layout/shared_cell_content" />
+             </com.android.documentsui.sorting.HeaderCell>
+@@ -99,7 +99,7 @@
+                 android:focusable="true"
+                 android:gravity="center_vertical"
+                 android:orientation="horizontal"
+-                android:animateLayoutChanges="true">
++                android:animateLayoutChanges="false">
+ 
+                 <include layout="@layout/shared_cell_content" />
+             </com.android.documentsui.sorting.HeaderCell>
+@@ -113,7 +113,7 @@
+                 android:focusable="true"
+                 android:gravity="center_vertical"
+                 android:orientation="horizontal"
+-                android:animateLayoutChanges="true">
++                android:animateLayoutChanges="false">
+ 
+                 <include layout="@layout/shared_cell_content" />
+             </com.android.documentsui.sorting.HeaderCell>
+diff --git a/res/layout/item_doc_header_message.xml b/res/layout/item_doc_header_message.xml
+index 25e69c8..fd9bd40 100644
+--- a/res/layout/item_doc_header_message.xml
++++ b/res/layout/item_doc_header_message.xml
+@@ -37,7 +37,7 @@
+             android:orientation="vertical">
+ 
+             <LinearLayout
+-                android:animateLayoutChanges="true"
++                android:animateLayoutChanges="false"
+                 android:id="@+id/message_container"
+                 android:layout_height="wrap_content"
+                 android:layout_width="match_parent"
+diff --git a/src/com/android/documentsui/DrawerController.java b/src/com/android/documentsui/DrawerController.java
+index cb53616..ceca73c 100644
+--- a/src/com/android/documentsui/DrawerController.java
++++ b/src/com/android/documentsui/DrawerController.java
+@@ -57,6 +57,10 @@ public abstract class DrawerController implements DrawerListener {
+         if (layout == null) {
+             return new DummyDrawerController();
+         }
++        if (android.os.SystemProperties.getBoolean("ro.kindle.still_animations", false)) {
++            // E-Ink: no dimmed background behind the drawer (avoids a large dark refresh).
++            layout.setScrimColor(android.graphics.Color.TRANSPARENT);
++        }
+ 
+         View drawer = activity.findViewById(R.id.drawer_roots);
+         Toolbar toolbar = (Toolbar) activity.findViewById(R.id.roots_toolbar);
+diff --git a/src/com/android/documentsui/FocusManager.java b/src/com/android/documentsui/FocusManager.java
+index 9d9f4c7..2dd437b 100644
+--- a/src/com/android/documentsui/FocusManager.java
++++ b/src/com/android/documentsui/FocusManager.java
+@@ -25,6 +25,7 @@ import androidx.annotation.Nullable;
+ import android.database.Cursor;
+ import android.os.Handler;
+ import android.os.Looper;
++import android.os.SystemProperties;
+ import android.os.SystemClock;
+ import android.provider.DocumentsContract.Document;
+ import android.text.Editable;
+@@ -62,6 +63,8 @@ import java.util.TimerTask;
+  * The implementation to handle focus and keyboard driven navigation.
+  */
+ public final class FocusManager extends FocusDelegate<String> implements FocusHandler {
++    private static final boolean KINDLE_STILL_ANIM =
++            SystemProperties.getBoolean("ro.kindle.still_animations", false);
+     private static final String TAG = "FocusManager";
+ 
+     private final ContentScope mScope = new ContentScope();
+@@ -391,6 +394,18 @@ public final class FocusManager extends FocusDelegate<String> implements FocusHa
+             if (vh.itemView.requestFocus() && callback != null) {
+                 callback.onFocus(vh.itemView);
+             }
++        } else if (KINDLE_STILL_ANIM) {
++            recyclerView.scrollToPosition(pos);
++            recyclerView.post(() -> {
++                RecyclerView.ViewHolder vh2 = recyclerView.findViewHolderForAdapterPosition(pos);
++                if (vh2 != null) {
++                    if (vh2.itemView.requestFocus() && callback != null) {
++                        callback.onFocus(vh2.itemView);
++                    }
++                } else {
++                    Log.w(TAG, "Unable to focus position " + pos + " after scroll");
++                }
++            });
+         } else {
+             // Set a one-time listener to request focus when the scroll has completed.
+             recyclerView.addOnScrollListener(
+diff --git a/src/com/android/documentsui/ThumbnailLoader.java b/src/com/android/documentsui/ThumbnailLoader.java
+index 436d5d2..ec6d0e8 100644
+--- a/src/com/android/documentsui/ThumbnailLoader.java
++++ b/src/com/android/documentsui/ThumbnailLoader.java
+@@ -29,6 +29,7 @@ import android.os.AsyncTask;
+ import android.os.CancellationSignal;
+ import android.os.FileUtils;
+ import android.os.OperationCanceledException;
++import android.os.SystemProperties;
+ import android.provider.DocumentsContract;
+ import android.util.Log;
+ import android.view.View;
+@@ -51,8 +52,17 @@ public final class ThumbnailLoader extends AsyncTask<Uri, Void, Bitmap> implemen
+      * Two animations applied to image views. The first is used to switch mime icon and thumbnail.
+      * The second is used when we need to update thumbnail.
+      */
++    private static final boolean KINDLE_STILL_ANIM =
++            SystemProperties.getBoolean("ro.kindle.still_animations", false);
+     public static final BiConsumer<View, View> ANIM_FADE_IN = (mime, thumb) -> {
+         float alpha = mime.getAlpha();
++        if (KINDLE_STILL_ANIM) {
++            mime.animate().cancel();
++            thumb.animate().cancel();
++            mime.setAlpha(0f);
++            thumb.setAlpha(alpha);
++            return;
++        }
+         mime.animate().alpha(0f).start();
+         thumb.setAlpha(0f);
+         thumb.animate().alpha(alpha).start();
+diff --git a/src/com/android/documentsui/dirlist/AnimationView.java b/src/com/android/documentsui/dirlist/AnimationView.java
+index d17bddf..6a8ea1d 100644
+--- a/src/com/android/documentsui/dirlist/AnimationView.java
++++ b/src/com/android/documentsui/dirlist/AnimationView.java
+@@ -95,6 +95,8 @@ public class AnimationView extends LinearLayout {
+      */
+     static void setupAnimations(
+             FragmentTransaction ft, @AnimationType int anim, Bundle args) {
++        final boolean still = android.os.SystemProperties.getBoolean(
++                "ro.kindle.still_animations", false);
+         switch (anim) {
+             case AnimationView.ANIM_SIDE:
+                 args.putBoolean(Shared.EXTRA_IGNORE_STATE, true);
+@@ -103,10 +105,18 @@ public class AnimationView extends LinearLayout {
+                 // TODO: Document which behavior is being tailored
+                 //     by passing this bit. Remove if possible.
+                 args.putBoolean(Shared.EXTRA_IGNORE_STATE, true);
+-                ft.setCustomAnimations(R.animator.dir_enter, R.animator.fade_out);
++                if (still) {
++                    ft.setCustomAnimations(0, 0);
++                } else {
++                    ft.setCustomAnimations(R.animator.dir_enter, R.animator.fade_out);
++                }
+                 break;
+             case AnimationView.ANIM_LEAVE:
+-                ft.setCustomAnimations(R.animator.fade_in, R.animator.dir_leave);
++                if (still) {
++                    ft.setCustomAnimations(0, 0);
++                } else {
++                    ft.setCustomAnimations(R.animator.fade_in, R.animator.dir_leave);
++                }
+                 break;
+         }
+     }
+diff --git a/src/com/android/documentsui/dirlist/DirectoryFragment.java b/src/com/android/documentsui/dirlist/DirectoryFragment.java
+index 8fa02ca..8a8ecf1 100644
+--- a/src/com/android/documentsui/dirlist/DirectoryFragment.java
++++ b/src/com/android/documentsui/dirlist/DirectoryFragment.java
+@@ -32,6 +32,7 @@ import android.database.Cursor;
+ import android.net.Uri;
+ import android.os.Bundle;
+ import android.os.Handler;
++import android.os.SystemProperties;
+ import android.os.Looper;
+ import android.os.Parcelable;
+ import android.os.UserHandle;
+@@ -194,6 +195,9 @@ public class DirectoryFragment extends Fragment implements SwipeRefreshLayout.On
+     private int mAppBarHeight;
+     private int mSaveLayoutHeight;
+ 
++    private static final boolean KINDLE_STILL_ANIM =
++            SystemProperties.getBoolean("ro.kindle.still_animations", false);
++
+     private View mProgressBar;
+ 
+     private DirectoryState mLocalState;
+@@ -364,7 +368,9 @@ public class DirectoryFragment extends Fragment implements SwipeRefreshLayout.On
+ 
+         mRefreshLayout = (SwipeRefreshLayout) view.findViewById(R.id.refresh_layout);
+         mRefreshLayout.setOnRefreshListener(this);
+-        mRecView.setItemAnimator(new DirectoryItemAnimator());
++        if (!KINDLE_STILL_ANIM) {
++            mRecView.setItemAnimator(new DirectoryItemAnimator());
++        }
+ 
+         mInjector = mActivity.getInjector();
+         // Initially, this selection tracker (delegator) uses a dummy implementation, so it must be
+@@ -1402,7 +1408,11 @@ public class DirectoryFragment extends Fragment implements SwipeRefreshLayout.On
+                     || mLocalState.mLastSortDimensionId == SortModel.SORT_DIMENSION_ID_UNKNOWN
+                     || mLocalState.mLastSortDirection != curSortedDimension.getSortDirection()) {
+                 // Scroll to the top if the sort order actually changed.
+-                mRecView.smoothScrollToPosition(0);
++                if (KINDLE_STILL_ANIM) {
++                    mRecView.scrollToPosition(0);
++                } else {
++                    mRecView.smoothScrollToPosition(0);
++                }
+             }
+ 
+             mLocalState.mLastSortDimensionId = curSortedDimension.getId();
+diff --git a/src/com/android/documentsui/dirlist/DocumentHolder.java b/src/com/android/documentsui/dirlist/DocumentHolder.java
+index 7962f7f..c441fcd 100644
+--- a/src/com/android/documentsui/dirlist/DocumentHolder.java
++++ b/src/com/android/documentsui/dirlist/DocumentHolder.java
+@@ -168,6 +168,11 @@ public abstract class DocumentHolder
+     }
+ 
+     static ViewPropertyAnimator fade(ImageView view, float alpha) {
++        if (android.os.SystemProperties.getBoolean("ro.kindle.still_animations", false)) {
++            view.animate().cancel();
++            view.setAlpha(alpha);
++            return view.animate().setDuration(0).alpha(alpha);
++        }
+         return view.animate().setDuration(Shared.CHECK_ANIMATION_DURATION).alpha(alpha);
+     }
+ 
+diff --git a/src/com/android/documentsui/inspector/HeaderView.java b/src/com/android/documentsui/inspector/HeaderView.java
+index ddff7ac..8d1c877 100644
+--- a/src/com/android/documentsui/inspector/HeaderView.java
++++ b/src/com/android/documentsui/inspector/HeaderView.java
+@@ -106,6 +106,11 @@ public final class HeaderView extends RelativeLayout implements HeaderDisplay {
+             mThumbnail.setScaleType(ScaleType.FIT_CENTER);
+             mThumbnail.setImageDrawable(mimeIcon);
+         }
+-        mThumbnail.animate().alpha(1.0f).start();
++        if (android.os.SystemProperties.getBoolean("ro.kindle.still_animations", false)) {
++            mThumbnail.animate().cancel();
++            mThumbnail.setAlpha(1.0f);
++        } else {
++            mThumbnail.animate().alpha(1.0f).start();
++        }
+     }
+ }
+\ No newline at end of file
+diff --git a/src/com/android/documentsui/queries/SearchChipViewManager.java b/src/com/android/documentsui/queries/SearchChipViewManager.java
+index ebda22b..557341a 100644
+--- a/src/com/android/documentsui/queries/SearchChipViewManager.java
++++ b/src/com/android/documentsui/queries/SearchChipViewManager.java
+@@ -56,6 +56,8 @@ import java.util.Set;
+  */
+ public class SearchChipViewManager {
+     private static final int CHIP_MOVE_ANIMATION_DURATION = 250;
++    private static final boolean KINDLE_STILL_ANIM =
++            android.os.SystemProperties.getBoolean("ro.kindle.still_animations", false);
+     // Defined large file as the size is larger than 10 MB.
+     private static final long LARGE_FILE_SIZE_BYTES = 10000000L;
+     // Defined a week ago as now in millis.
+@@ -442,7 +444,7 @@ public class SearchChipViewManager {
+             }
+         }
+ 
+-        if (hasAnim && mChipGroup.isAttachedToWindow()) {
++        if (hasAnim && mChipGroup.isAttachedToWindow() && !KINDLE_STILL_ANIM) {
+             // start animation
+             for (Chip chip : chipList) {
+                 if (isRtl) {
+diff --git a/src/com/android/documentsui/sorting/HeaderCell.java b/src/com/android/documentsui/sorting/HeaderCell.java
+index 43e254e..8b5c966 100644
+--- a/src/com/android/documentsui/sorting/HeaderCell.java
++++ b/src/com/android/documentsui/sorting/HeaderCell.java
+@@ -41,6 +41,8 @@ import com.android.documentsui.sorting.SortDimension;
+ public class HeaderCell extends LinearLayout {
+ 
+     private static final long ANIMATION_DURATION = 100;
++    private static final boolean KINDLE_STILL_ANIM =
++            android.os.SystemProperties.getBoolean("ro.kindle.still_animations", false);
+ 
+     private @SortDimension.SortDirection int mCurDirection = SortDimension.SORT_DIRECTION_NONE;
+ 
+@@ -51,11 +53,15 @@ public class HeaderCell extends LinearLayout {
+     public HeaderCell(Context context, AttributeSet attrs) {
+         super(context, attrs);
+ 
+-        LayoutTransition transition = getLayoutTransition();
+-        transition.setDuration(ANIMATION_DURATION);
+-        transition.setStartDelay(LayoutTransition.CHANGE_APPEARING, 0);
+-        transition.setStartDelay(LayoutTransition.CHANGE_DISAPPEARING, 0);
+-        transition.setStartDelay(LayoutTransition.CHANGING, 0);
++        if (KINDLE_STILL_ANIM) {
++            setLayoutTransition(null);
++        } else {
++            LayoutTransition transition = getLayoutTransition();
++            transition.setDuration(ANIMATION_DURATION);
++            transition.setStartDelay(LayoutTransition.CHANGE_APPEARING, 0);
++            transition.setStartDelay(LayoutTransition.CHANGE_DISAPPEARING, 0);
++            transition.setStartDelay(LayoutTransition.CHANGING, 0);
++        }
+     }
+ 
+     void onBind(SortDimension dimension) {
+@@ -107,6 +113,11 @@ public class HeaderCell extends LinearLayout {
+         CharSequence description = getContext().getString(contentDescriptionId);
+         arrow.setContentDescription(description);
+ 
++        if (KINDLE_STILL_ANIM) {
++            arrow.getDrawable().mutate().setLevel(
++                    anim == R.animator.arrow_rotate_down ? 10000 : 0);
++            return;
++        }
+         ObjectAnimator animator =
+                 (ObjectAnimator) AnimatorInflater.loadAnimator(getContext(), anim);
+         animator.setTarget(arrow.getDrawable().mutate());

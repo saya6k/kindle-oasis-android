@@ -1,0 +1,11 @@
+# Kindle Oasis (duet) ueventd permissions
+/dev/fb0                  0660   system     graphics
+/dev/mxc_epdc             0660   system     graphics
+/dev/ttymxc2              0660   bluetooth  net_bt_admin
+/dev/rfkill               0660   bluetooth  net_bt_admin
+/dev/iio:device*          0660   system     system
+/sys/devices/platform/soda soda_dock_sts          0444 system system
+/sys/devices/platform/soda soda_usb_charger_conn  0444 system system
+/sys/class/backlight/lm3630a_led brightness       0664 system system
+/sys/class/rfkill/rfkill0 state                   0660 bluetooth net_bt_admin
+/sys/class/rfkill/rfkill0 type                    0440 bluetooth net_bt_admin

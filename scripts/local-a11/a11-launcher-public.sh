@@ -1,0 +1,127 @@
+#!/bin/bash
+# Build the Android 11 Oasis (duet) handoff launcher on Linux 4.9.337 LTS.
+set -euo pipefail
+K=/home/builder/k49
+KS=$K/linux-duet-4.9.337
+O=$K/out-4.9.337
+W=$K/a11-entry-public
+A=$K/a10
+rm -rf $W /home/builder/duet-boot-module/module-a11
+mkdir -p $W
+cat $O/arch/arm/boot/zImage $O/arch/arm/boot/dts/imx6sl-duet.dtb > $W/zImage
+python3 $K/footprint49-337.py $KS $O $O/arch/arm/boot/dts/imx6sl-duet.dtb $W/zImage > $W/footprint.json
+
+# initramfs
+R=$W/rootfs
+mkdir -p $R/bin $R/proc $R/sys $R/dev $R/tmp $R/var/run
+[ -d $K/khdr/include ] || make -C $KS ARCH=arm INSTALL_HDR_PATH=$K/khdr headers_install >/dev/null
+cp $K/busybox-1.36.1/busybox $R/bin/busybox
+ln -s busybox $R/bin/sh
+arm-linux-gnueabi-gcc -static -Os -Wall -Werror -idirafter $K/khdr/include $K/probe/epdc-test.c -o $R/bin/epdc-test
+arm-linux-gnueabi-gcc -static -Os -Wall -Werror -idirafter $K/khdr/include $K/probe/epdc-splash.c -o $R/bin/epdc-splash
+arm-linux-gnueabi-gcc -static -Os -Wall -Werror -idirafter $K/khdr/include $K/probe/epdc-dots.c -o $R/bin/epdc-dots
+install -m 0644 $K/probe/boot-splash-public.raw $R/boot-splash.raw
+install -m 0644 $K/probe/boot-dots.raw $R/boot-dots.raw
+mkdir -p $R/newroot $R/kus $R/firmware $R/etc $R/lib $R/usr/lib $R/usr/bin
+# Enable LOOP_SET_DIRECT_IO on loop0/1/2 to eliminate double page-caching (ext4 + dm/mmcblk)
+cp $A/duetloop.c $W/duetloop.c
+python3 - "$W/duetloop.c" <<'PYEOF'
+import sys
+p = sys.argv[1]
+s = open(p).read()
+needle = 'printf("%s -> %s via %s'
+inject = '\t/* Avoid double page-cache between ext4 and backing dm/mmcblk block device */\n\tint dio = (ioctl(loop, 0x4C08, 1) == 0);\n\t(void)dio;\n\t'
+assert needle in s
+s = s.replace(needle, inject + needle, 1)
+open(p, 'w').write(s)
+PYEOF
+arm-linux-gnueabi-gcc -static -Os -Wall -Werror -idirafter $K/khdr/include $W/duetloop.c -o $R/bin/duetloop
+mkdir -p $R/newroot $R/kus
+
+# Derive Android 11 preinit from a10/init:
+# - uses /kus/android11, disables 20-min auto-reboot
+# - mounts /debug_ramdisk + /linkerconfig for Android 11
+# - sets printk=1 to prevent 115200-baud UART stalls on kernel warnings
+# - skips 5s debug.log dd + global sync unless /tmp/dbgdump exists
+sed -e 's#A10:#A11:#g' \
+    -e 's#D=/kus/android10#D=/kus/android11#' \
+    -e 's#\[ -e /tmp/stay \] && continue#[ ! -e /tmp/enable_watchdog ] \&\& continue#' \
+    -e 's#echo 4 > /proc/sys/kernel/printk#echo 1 > /proc/sys/kernel/printk#' \
+    -e 's#{ tail -n 400 /tmp/dbg.hist; echo "== dmesg"; dmesg | grep -vE '\''avc:|audit'\'' | tail -n 200; } > /tmp/dbg.out#: > /dev/null#' \
+    -e 's#dd if=/tmp/dbg.out of=/dev/loop3 bs=64k conv=notrunc 2>/dev/null; sync#[ -e /tmp/dbgdump ] \&\& { dd if=/tmp/dbg.out of=/dev/loop3 bs=64k conv=notrunc 2>/dev/null; sync; }#' \
+    -e 's#sleep 5#sleep 15#' \
+    -e 's#mount -t tmpfs -o mode=0755,uid=0,gid=0 tmpfs \$R/apex#mount -t tmpfs -o mode=0755,uid=0,gid=0 tmpfs \$R/apex\nmkdir -p \$R/debug_ramdisk \$R/linkerconfig\nmount -t tmpfs -o mode=0755,uid=0,gid=0 tmpfs \$R/debug_ramdisk\nmount -t tmpfs -o mode=0755,uid=0,gid=0 tmpfs \$R/linkerconfig#' \
+    $A/init-public > $R/init
+chmod 0755 $R/init
+
+( cd $R && find . | LC_ALL=C sort | cpio -o -H newc --owner 0:0 --quiet ) | gzip -9n > $W/initramfs.cpio.gz
+
+python3 - <<'EOF'
+import json
+p = json.load(open('/mnt/port/boot/profiles/duet-5.16.2.1.1.json'))
+open('/home/builder/k49/a11-entry-public/cmdline.txt', 'w').write(
+    p['cmdline_base'] +
+    ' rdinit=/init loglevel=0 audit=0 panic=10 printk.time=1'
+    ' androidboot.hardware=duet androidboot.selinux=permissive'
+    ' duet_selinux_permissive=1 firmware_class.path=/vendor/firmware\n'
+)
+EOF
+printf 'schema=1\nprobe=linux-4.9.337-a11\n' > $W/duet-preinit.conf
+
+python3 - <<'EOF'
+import json, shutil, subprocess, sys
+from pathlib import Path
+sys.path.insert(0, '/mnt/port/boot')
+import build_module as bm
+W = Path('/home/builder/k49/a11-entry-public')
+out = W / 'module'
+profile_path = Path('/mnt/port/boot/profiles/duet-5.16.2.1.1.json')
+profile = json.loads(profile_path.read_text())
+kernel = (W / 'zImage').read_bytes()
+public = (W / 'initramfs.cpio.gz').read_bytes()
+cmdline = (W / 'cmdline.txt').read_text().rstrip('\n')
+fp = json.loads((W / 'footprint.json').read_text())
+assert fp['input_sha256']['arch/arm/boot/zImage'] == bm.sha(kernel)
+env = fp['page_rounded_envelope']
+out.mkdir()
+work = Path('/home/builder/duet-boot-module/module-a11')
+work.mkdir(parents=True)
+for n in bm.SOURCES:
+    shutil.copyfile(bm.HERE / 'handoff' / n, work / n)
+# Our pruned 4.9.337 zImage is ~6.7 MiB (< 8 MiB release limit!).
+(work / 'target-lock.h').write_text(bm.target_lock(profile, kernel, public, cmdline, env))
+(work / 'Makefile').write_text(
+    'obj-m := duet_first_kernel.o\n'
+    'duet_first_kernel-y := stage.o sha256.o duet_plan.o backend.o transition.o cache-ops.o\n'
+    'ccflags-y += -fno-pic -fno-pie -Werror -DPWS_PROFILE=3 -DDUET_CONTROLLED_HANDOFF -DDUET_TRANSITION_BUILD_FOR_REVIEW\n'
+    'asflags-y += -DDUET_CONTROLLED_HANDOFF -DDUET_TRANSITION_BUILD_FOR_REVIEW\n'
+)
+with (out / 'build.log').open('w') as log:
+    subprocess.run(
+        ['make', '-C', profile['module_kernel_source'], 'O=' + profile['module_kernel_output'],
+         'ARCH=arm', 'CROSS_COMPILE=' + bm.TOOLS + 'arm-linux-androidkernel-',
+         'M=' + str(work), 'modules'],
+        stdout=log, stderr=subprocess.STDOUT, check=True,
+    )
+shutil.copyfile(work / 'duet_first_kernel.ko', out / 'duet_first_kernel.ko')
+shutil.copyfile(work / 'target-lock.h', out / 'target-lock.h')
+receipt = {
+    'schema': 1, 'profile': profile.get('description'),
+    'profile_sha256': bm.sha(profile_path.read_bytes()),
+    'module_profile': 3,
+    'kernel': {'bytes': len(kernel), 'sha256': bm.sha(kernel)},
+    'public_initramfs': {'bytes': len(public), 'sha256': bm.sha(public)},
+    'cmdline': cmdline, 'footprint': env,
+    'modules_sha256': {'duet_first_kernel': bm.sha((out / 'duet_first_kernel.ko').read_bytes())},
+    'contains_device_data': False, 'probe': 'android11-4.9.337',
+}
+(out / 'build-result.json').write_text(json.dumps(receipt, indent=2) + '\n')
+print(json.dumps({'kernel_bytes': len(kernel), 'footprint': {k: hex(v) for k, v in env.items()}}))
+EOF
+
+python3 /mnt/port/boot/handoff/audit_cache_boundary.py --module $W/module/duet_first_kernel.ko --profile stock --output $W/module/cache-audit >/dev/null
+python3 -c "import json;r=json.load(open('$W/module/cache-audit/result.json'));print('cache audit passed', r['passed'])"
+python3 /mnt/port/boot/build_launcher.py --module $W/module --kernel $W/zImage --public-initramfs $W/initramfs.cpio.gz \
+  --cmdline $W/cmdline.txt --preinit-conf $W/duet-preinit.conf --name Android11-Duet.sh --title 'Android 11 Oasis' --output $W/launcher
+ls -la $W/launcher/*.sh
+sha256sum $W/launcher/*.sh

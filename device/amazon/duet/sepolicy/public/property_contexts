@@ -1,0 +1,3 @@
+sys.kindle.epd.         u:object_r:kindle_epd_prop:s0
+ro.kindle.epd.          u:object_r:kindle_epd_prop:s0
+debug.duet.             u:object_r:kindle_epd_prop:s0

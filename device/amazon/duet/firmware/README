@@ -1,0 +1,5 @@
+BYOD firmware mount point.
+
+The Broadcom BCM4343W Wi-Fi and Bluetooth firmware is device-owned and is not included in
+this system. The preinit launcher extracts the firmware from the user's own KindleOS into
+the initramfs and bind-mounts it here before Android starts.

@@ -1,0 +1,6 @@
+# Kindle Oasis (duet) AOSP 11 fstab:
+# /system (root) and /vendor are mounted by preinit on loop0/loop1;
+# /data is loop2 (formatted automatically on first boot if zeroed);
+# zRAM provides 512 MiB compressed swap for 512 MiB physical RAM.
+/dev/block/loop2  /data  ext4  noatime,nodiratime,nosuid,nodev,barrier=0,commit=60,errors=remount-ro  wait,check,formattable
+/dev/block/zram0  none   swap  defaults                                         zramsize=536870912,max_comp_streams=1

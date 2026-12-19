@@ -1,0 +1,15 @@
+// SPDX-License-Identifier: Apache-2.0
+cc_library_shared {
+    name: "lights.duet",
+    vendor: true,
+    relative_install_path: "hw",
+    srcs: ["lights.c"],
+    shared_libs: [
+        "liblog",
+        "libcutils",
+    ],
+    header_libs: [
+        "libhardware_headers",
+    ],
+    cflags: ["-Wall", "-Wextra"],
+}

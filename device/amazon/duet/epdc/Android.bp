@@ -1,0 +1,20 @@
+// SPDX-License-Identifier: Apache-2.0
+cc_library_static {
+    name: "libduet_epdc",
+    vendor: true,
+    srcs: [
+        "Luma.cpp",
+        "Panel.cpp",
+        "Tone.cpp",
+        "Dither.cpp",
+        "Picture.cpp",
+        "SleepText.cpp",
+    ],
+    export_include_dirs: ["."],
+    cflags: [
+        "-O3",
+        "-Wall",
+        "-Wextra",
+    ],
+    cppflags: ["-fexceptions"],
+}

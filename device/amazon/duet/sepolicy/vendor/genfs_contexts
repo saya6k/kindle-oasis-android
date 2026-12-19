@@ -1,0 +1,4 @@
+# Kindle Oasis (duet) sysfs labels
+genfscon sysfs /devices/soc0/soda u:object_r:sysfs_batteryinfo:s0
+genfscon sysfs /devices/platform/soda u:object_r:sysfs_batteryinfo:s0
+genfscon sysfs /devices/soc0/soc/2100000.aips-bus/21a4000.i2c/i2c-1/1-0018/iio:device0 u:object_r:sysfs_duet_accel:s0

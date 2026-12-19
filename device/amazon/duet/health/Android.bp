@@ -1,0 +1,11 @@
+// SPDX-License-Identifier: Apache-2.0
+cc_binary {
+    name: "android.hardware.health@2.1-service.duet",
+    vendor: true,
+    relative_install_path: "hw",
+    defaults: ["android.hardware.health@2.1-impl-defaults"],
+    init_rc: ["android.hardware.health@2.1-service.duet.rc"],
+    vintf_fragments: ["android.hardware.health@2.1-duet.xml"],
+    srcs: ["HealthImpl.cpp"],
+    overrides: ["healthd"],
+}

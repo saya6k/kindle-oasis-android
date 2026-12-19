@@ -1,0 +1,263 @@
+#!/bin/sh
+# PID 1 before Android 10 on the Kindle Oasis (duet). It brings up what the 4.9
+# probe does (Wi-Fi, SSH as root, logs in the kernel log that ramoops keeps for
+# the Kindle's /proc/printkbuf), then binds the Android image files on the
+# Kindle user store to loop devices and hands over to Android's init the way its
+# first stage would, without deleting this initramfs: Wi-Fi, SSH and the
+# watchdog started here keep running beside Android, rooted here, for bring-up.
+/bin/busybox --install -s /bin
+mkdir -p /proc /sys /dev /tmp /run /var/run
+mount -t proc proc /proc
+mount -t sysfs sysfs /sys
+mount -t devtmpfs devtmpfs /dev 2>/dev/null
+mount -t tmpfs tmpfs /tmp
+mount -t tmpfs tmpfs /var/run
+mkdir -p /dev/pts && mount -t devpts devpts /dev/pts
+k() { echo "A10: $*" > /dev/kmsg; }
+k init started
+mount -t debugfs debugfs /sys/kernel/debug 2>/dev/null
+# Back to the Kindle on its own after 20 minutes unless /tmp/stay exists. Also
+# keeps the main routing table reachable once Android's netd has replaced the
+# policy rules, so the SSH started here still answers.
+(
+	t=0
+	while :; do
+		sleep 10; t=$((t+10))
+		ip rule show 2>/dev/null | grep -q '^5:' || ip rule add from all lookup main pref 5 2>/dev/null
+		[ -e /tmp/stay ] && continue
+		if [ $t -ge 1200 ]; then
+			k "watchdog: rebooting after ${t}s"; sleep 1; reboot -f
+		fi
+	done
+) &
+# The stock suspend path the handoff came through left these at their suspend
+# values; put them back only from exactly those (boot/handoff-init does the same).
+restore() {
+	before=$(i2cget -f -y 0 0x3c $1 2>&1)
+	[ "$before" = "$2" ] && i2cset -f -y 0 0x3c $1 $3
+	echo "PMIC $1 before=$before after=$(i2cget -f -y 0 0x3c $1 2>&1)" >> /tmp/pmic.log
+}
+restore 0x4f 0x54 0x70
+restore 0x8c 0x87 0x9b
+restore 0x82 0x00 0x38
+k "$(cat /tmp/pmic.log | tr '\n' ' ')"
+# EPDC: black then white, so whoever holds the Kindle sees the probe running.
+(
+	u32() { od -An -tu4 -j"$2" -N4 "$1" | tr -d ' '; }
+	zcat /firmware/image/epdc/duet/waveform.duet.gz > /tmp/wf.env
+	size=$(u32 /tmp/wf.env 20); off=$(u32 /tmp/wf.env 24)
+	tail -c +$((off + 1)) /tmp/wf.env | head -c "$size" > /tmp/epdc.wrf
+	rm /tmp/wf.env
+	F=/sys/class/firmware/imx!epdc!epdc_EN060TC1.fw
+	n=0; while [ ! -e "$F/loading" ] && [ $n -lt 30 ]; do sleep 1; n=$((n+1)); done
+	if [ -e "$F/loading" ]; then
+		echo 1 > "$F/loading"; cat /tmp/epdc.wrf > "$F/data"; echo 0 > "$F/loading"
+		sleep 3
+		# fbcon is what sets the EPDC's first mode, which asks for the waveform
+		# (a mode written through sysfs is refused), so it stays in the kernel;
+		# after that it only draws its cursor and text into the framebuffer, on
+		# suspend's console switch too, behind gralloc's record of the panel:
+		# black streaks at the edges until a full repaint. Let go of it before
+		# drawing the static boot splash over the framebuffer.
+		echo 0 > /sys/class/graphics/fbcon/cursor_blink 2>/dev/null
+		echo 0 > /sys/class/vtconsole/vtcon1/bind 2>/dev/null
+		if /bin/epdc-splash /boot-splash.raw >/dev/null 2>&1; then
+			k "EPDC: splash drawn"
+			# RIDI-style five-dot loading animation under the AOSP label;
+			# main init creates /tmp/epdc-stop just before the Android handoff.
+			/bin/epdc-dots 464 586 144 28 /boot-dots.raw 5 450 /tmp/epdc-stop >/dev/null 2>&1 &
+			dots=$!
+			n=0
+			while kill -0 $dots 2>/dev/null; do
+				if [ -e /tmp/epdc-stop ]; then
+					n=$((n+1)); [ $n -ge 3 ] && break
+				fi
+				sleep 1
+			done
+			kill $dots 2>/dev/null
+			wait $dots 2>/dev/null
+		else
+			k "EPDC: splash failed, fallback black/white"
+			/bin/epdc-test 0 >/dev/null 2>&1
+			/bin/epdc-test 1 >/dev/null 2>&1
+		fi
+	else
+		k "EPDC: no firmware request after 30 s"
+	fi
+) &
+epdc_pid=$!
+# Wi-Fi: BCM4343W through brcmfmac on USDHC3. The firmware and NVRAM are the
+# Kindle's own (/opt/brcm_4343w).
+# The firmware and NVRAM sit outside /lib/firmware, so brcmfmac's direct load
+# (before /init runs) fails and it asks through the fallback loader below. The
+# NVRAM carries Broadcom's placeholder MAC, which becomes wlan0's permanent
+# address, and Android 10 sets that "factory" MAC back on wlan0; the router
+# knows this Kindle's own, from its idme (boot0 at 0x5e000: serial, then the
+# MAC at +0x30).
+FW=/lib/firmware-duet/brcm; NV=/tmp/nvram.txt
+cp $FW/brcmfmac43430-sdio.txt $NV
+n=0; while [ ! -b /dev/mmcblk1boot0 ] && [ $n -lt 10 ]; do sleep 1; n=$((n+1)); done
+MAC=$(dd if=/dev/mmcblk1boot0 bs=16 skip=$((0x5e03)) count=1 2>/dev/null | head -c 12 | tr A-F a-f | sed 's/../&:/g;s/:$//')
+if echo "$MAC" | grep -qE '^([0-9a-f]{2}:){5}[0-9a-f]{2}$'; then
+	sed -i "s/^\(il0\)\{0,1\}macaddr=.*/\1macaddr=$MAC/" $NV
+	k "WIFI: MAC $MAC from idme"
+else
+	k "WIFI: no MAC in idme ('$MAC'), keeping the NVRAM's"; MAC=
+fi
+t=0
+while [ $t -lt 40 ] && [ ! -e /sys/class/net/wlan0 ]; do
+	for d in /sys/class/firmware/brcm!*; do
+		[ -e "$d/loading" ] || continue
+		case "$d" in *.txt) src=$NV ;; *) src=$FW/brcmfmac43430-sdio.bin ;; esac
+		echo 1 > "$d/loading"; cat "$src" > "$d/data"; echo 0 > "$d/loading"
+		k "WIFI: fallback gave ${d##*/}"
+	done
+	sleep 1; t=$((t+1))
+done
+k "WIFI: after ${t}s net=$(ls /sys/class/net | tr '\n' ' ') mmc=$(ls /sys/bus/mmc/devices 2>&1 | tr '\n' ' ') sdio=$(cat /sys/bus/sdio/devices/*/vendor /sys/bus/sdio/devices/*/device 2>/dev/null | tr '\n' ' ')"
+dmesg | grep -iE "brcmf|mmc[0-9]|sdio|pwrseq|usdhc|2198000" | tail -25 | while read -r l; do k "WIFI dm: $l"; done
+if [ -e /sys/class/net/wlan0 ]; then
+	[ -z "$MAC" ] || ip link set wlan0 address $MAC
+	ip link set wlan0 up
+	/usr/bin/wpa_supplicant -B -P /tmp/wpa.pid -i wlan0 -D nl80211 -c /etc/wpa.conf > /tmp/wpa.log 2>&1
+	n=0; st=
+	while [ $n -lt 30 ]; do
+		st=$(/usr/bin/wpa_cli -i wlan0 status 2>/dev/null | grep wpa_state=)
+		[ "$st" = wpa_state=COMPLETED ] && break
+		sleep 1; n=$((n+1))
+	done
+	k "WIFI: $st after ${n}s $(/usr/bin/wpa_cli -i wlan0 status 2>/dev/null | grep -E '^(ssid|freq)=' | tr '\n' ' ')"
+	k "WIFI wpa log: $(tail -c 300 /tmp/wpa.log | tr '\n' ' ')"
+	if [ "$st" = wpa_state=COMPLETED ]; then
+		udhcpc -i wlan0 -n -q -t 8 -s /bin/dhcp.sh > /tmp/dhcp.log 2>&1
+		k "NET: $(ip -4 addr show wlan0 | grep inet | tr -s ' ') gw=$(ip route | grep default)"
+		k "RNG before: entropy=$(cat /proc/sys/kernel/random/entropy_avail)"
+		/bin/rnd-seed 2>&1 | while read -r l; do k "RNG: $l"; done
+		k "RNG after: entropy=$(cat /proc/sys/kernel/random/entropy_avail) $(dmesg | grep -i 'crng init' | tail -1)"
+		/usr/bin/dropbearmulti dropbear -F -E -s -R -p 22 -P /tmp/dropbear.pid > /tmp/dropbear.log 2>&1 &
+		sleep 3
+		k "SSH: dropbear pid=$(cat /tmp/dropbear.pid 2>/dev/null) listen=$(netstat -ltn 2>/dev/null | grep -c ':22 ') $(tail -c 300 /tmp/dropbear.log | tr '\n' ' ')"
+		connected=1
+	fi
+fi
+k "MEM: $(grep -E 'MemTotal|MemFree' /proc/meminfo | tr -s ' ' | tr '\n' ' ')"
+k "INPUT: $(grep '^N:' /proc/bus/input/devices | tr '\n' ' ') IIO: $(cat /sys/bus/iio/devices/*/name 2>/dev/null | tr '\n' ' ')"
+dmesg | grep -iE "cyttsp|bmc150|gpio-keys|i2c" | tail -15 | while read -r l; do k "INPUT dm: $l"; done
+[ "$connected" = 1 ] && k "ready: ssh root@$(ip -4 addr show wlan0 | grep -o 'inet [0-9.]*' | cut -d' ' -f2)"
+touch /tmp/epdc-stop
+wait $epdc_pid
+# Stay here with SSH (the watchdog still runs) when something is missing.
+fail() { k "FAIL: $*"; exec sh -c 'while :; do sleep 3600; done'; }
+# The Android files: FAT32 that starts 8 KiB into mmcblk1p4 (the user store
+# carries its own partition table), mounted read-only only to find them.
+U=/dev/mmcblk1p4; BASE=8192; D=/kus/android10
+[ -e /tmp/no-android ] && fail "no-android"
+[ -b $U ] || fail "no $U"
+mkdir -p /kus
+losetup -r -o $BASE /dev/loop7 $U && mount -t vfat -o ro /dev/loop7 /kus || fail "user store"
+for i in "system.img /dev/loop0 ro" "vendor.img /dev/loop1 ro" "data.img /dev/loop2"; do
+	set -- $i
+	/bin/duetloop $D/$1 $U $BASE $2 $3 > /tmp/l 2>&1 || fail "$1: $(cat /tmp/l)"
+	k "$(cat /tmp/l)"
+done
+# Debugging: a preallocated debug.log on the user store, written in place
+# (no FAT changes) so what happens after SSH drops can be read from the Kindle.
+GW=$(ip route | awk '/^default/{print $3; exit}')
+if [ -e $D/debug.log ] && /bin/duetloop $D/debug.log $U $BASE /dev/loop3 > /tmp/l 2>&1; then
+	k "$(cat /tmp/l)"
+	(
+		while :; do
+			# preinit's wpa_supplicant is released before handoff (below);
+			# SSH stays up and rides on Android's own Wi-Fi connection.
+			# netd's policy routing ends in "unreachable" for networks it doesn't own.
+			ip rule | grep -q '^1:' || ip rule add from all lookup main pref 1
+			# Android drops the default route; SSH clients on other subnets need it.
+			[ -z "$GW" ] || ip route | grep -q '^default' || ip route add default via $GW dev wlan0
+			# and netd's firewall chains.
+			chroot /proc/1/root /system/bin/iptables -C INPUT -j ACCEPT 2>/dev/null || chroot /proc/1/root /system/bin/iptables -I INPUT 1 -j ACCEPT 2>/dev/null
+			chroot /proc/1/root /system/bin/iptables -C OUTPUT -j ACCEPT 2>/dev/null || chroot /proc/1/root /system/bin/iptables -I OUTPUT 1 -j ACCEPT 2>/dev/null
+			{
+				echo "== $(cut -d' ' -f1 /proc/uptime) ip=$(ip -o -4 addr show wlan0 2>/dev/null | awk '{print $4}') op=$(cat /sys/class/net/wlan0/operstate 2>/dev/null) wpa=$(pidof wpa_supplicant) db=$(pidof dropbear) tirq=$(awk '/1-0024/{print $2}' /proc/interrupts) rt=$(cat /sys/bus/i2c/devices/1-0024/power/runtime_status 2>/dev/null)"
+			} >> /tmp/dbg.hist
+			# The full dump (logcat three times, dumpsys input, iptables, ping) takes
+			# seconds of the one CPU every 5 s and dumpsys holds input's lock: only
+			# while /tmp/dbgdump exists (touch it over SSH). Otherwise the history
+			# line and the kernel log, which cost little.
+			if [ ! -e /tmp/dbgdump ]; then
+				{ tail -n 400 /tmp/dbg.hist; echo "== dmesg"; dmesg | grep -vE 'avc:|audit' | tail -n 200; } > /tmp/dbg.out
+			else
+			{
+				tail -n 400 /tmp/dbg.hist
+				echo "== dmesg"; dmesg | grep -vE 'avc:|audit' | tail -n 200
+				echo "== ip"; ip addr 2>&1; ip route 2>&1; iw dev 2>&1
+				echo "== logcat"; chroot /proc/1/root /system/bin/logcat -d -t 400 2>&1 | grep -vE 'avc:|IEinkControl'
+				echo "== net"; ip rule; ip neigh; grep wlan0 /proc/net/dev; ping -c2 -W2 192.168.1.1 | tail -2; cat /proc/sys/net/ipv4/conf/wlan0/rp_filter /proc/sys/net/ipv4/ip_forward
+				for t in filter mangle raw nat; do echo "-- $t"; chroot /proc/1/root /system/bin/iptables -t $t -S 2>&1 | head -60; done
+				chroot /proc/1/root /system/bin/iptables -L INPUT -n -v 2>&1 | head -15
+				ps -o pid,comm,args 2>/dev/null | grep -E 'dropbear|sshd|wpa' | grep -v grep
+				echo "== act"; chroot /proc/1/root /system/bin/logcat -d 2>/dev/null | grep -E 'START u0|Displayed|InputDispatcher|InputReader|ViewRootImpl|Touch|DUETComposer|DUETGralloc' | grep -v IEinkControl | tail -n 80
+				echo "== input"; chroot /proc/1/root /system/bin/dumpsys input 2>/dev/null | grep -E 'Last Raw Touch|Last Cooked|Device [0-9]+:'
+				echo "== cyttsp"; dmesg | grep -iE 'cyttsp|1-0024|duet touch' | tail -n 60
+				echo "== wpa"; for p in $(pidof wpa_supplicant); do echo "$p ppid=$(awk '/PPid/{print $2}' /proc/$p/status) $(tr '\0' ' ' < /proc/$p/cmdline)"; done
+				ls -l /proc/1/root/data/misc/wifi/ 2>&1
+				echo "== wifilog"; chroot /proc/1/root /system/bin/logcat -d 2>/dev/null | grep -iE 'WifiConfigStore|WifiConfigManager|XmlUtil|SupplicantStaIfaceHal|WifiConnectivityManager|ClientModeImpl|wifi.*(fail|error)|init: .*wpa|ctl.start' | grep -v IEinkControl | tail -n 150
+			} 2>/dev/null | head -c 4000000 > /tmp/dbg.out
+			fi
+			dd if=/tmp/dbg.out of=/dev/loop3 bs=64k conv=notrunc 2>/dev/null; sync
+			sleep 5
+		done
+	) </dev/null >/dev/null 2>&1 &
+fi
+# Release wlan0 before Android starts: keeping preinit's wpa_supplicant
+# connected while Android's Wi-Fi HAL resets wlan0 leaves brcmfmac with a
+# stale CONNECTING state, so Android's first scans fail until Wi-Fi is
+# toggled. Disconnect cleanly first; dropbear stays up and answers once
+# Android's own Wi-Fi connects.
+pre=$(cat /tmp/wpa.pid 2>/dev/null)
+/usr/bin/wpa_cli -i wlan0 disconnect >/dev/null 2>&1
+/usr/bin/wpa_cli -i wlan0 terminate >/dev/null 2>&1
+[ -n "$pre" ] && kill "$pre" 2>/dev/null
+rm -f /tmp/wpa.pid
+ip link set wlan0 down 2>/dev/null
+k "WIFI: preinit's wpa_supplicant released wlan0 before Android handoff"
+umount /kus; losetup -d /dev/loop7
+# What Android's first stage would have done (system/core/init/first_stage_init.cpp, 10.0).
+R=/newroot
+mkdir -p $R
+mount -t ext4 -o ro /dev/loop0 $R || fail "mount system"
+mount -t ext4 -o ro /dev/loop1 $R/vendor || fail "mount vendor"
+mount -t tmpfs -o mode=0755,nosuid tmpfs $R/dev
+mkdir -p $R/dev/pts $R/dev/socket
+mount -t devpts -o mode=0620,gid=5,ptmxmode=0666 devpts $R/dev/pts
+mknod -m 0600 $R/dev/console c 5 1
+mknod -m 0600 $R/dev/kmsg c 1 11
+mknod -m 0666 $R/dev/null c 1 3
+mknod -m 0666 $R/dev/random c 1 8
+mknod -m 0666 $R/dev/urandom c 1 9
+mknod -m 0666 $R/dev/ptmx c 5 2
+mount -t proc -o hidepid=2,gid=3009 proc $R/proc
+chmod 0440 $R/proc/cmdline
+mount -t sysfs sysfs $R/sys
+mount -t selinuxfs selinuxfs $R/sys/fs/selinux
+mount -t tmpfs -o mode=0755,uid=0,gid=1000 tmpfs $R/mnt
+mkdir -p $R/mnt/vendor $R/mnt/product
+mount -t tmpfs -o mode=0755,uid=0,gid=0 tmpfs $R/apex
+# No cache partition here; the base image's rc files still expect /cache.
+mount -t tmpfs -o mode=0770,uid=1000,gid=2001 tmpfs $R/cache
+k "handing over to Android init: $(grep -E 'MemFree' /proc/meminfo | tr -s ' ')"
+# loglevel=7 sends every kernel line, and Android init's and logd's through
+# /dev/kmsg, to the 115200-baud serial console, the CPU waiting on each: only
+# warnings from here (dmesg still has everything, and a panic still prints).
+echo 4 > /proc/sys/kernel/printk
+# Debugging: once booted, Android suspends whenever it holds no wakelock, which
+# drops Wi-Fi (and SSH) and leaves touch unable to wake the panel.
+echo duet_preinit > /sys/power/wake_lock 2>/dev/null
+# Android's first stage (skipped here) leaves these for the second stage, which
+# turns INIT_STARTED_AT into a std::string without a NULL check: boot clock in ns.
+up=$(cut -d' ' -f1 /proc/uptime)
+export INIT_STARTED_AT="${up%.*}${up#*.}0000000" INIT_SELINUX_TOOK=0
+# switch_root would delete this initramfs; move the new root over it instead
+# so what runs from here keeps its files.
+cd $R
+mount --move . / || fail "move root"
+exec chroot . /system/bin/init selinux_setup

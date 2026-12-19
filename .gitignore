@@ -1,0 +1,10 @@
+__pycache__/
+*.pyc
+.DS_Store
+*.img
+*.img.gz
+*.img.zst
+Android11-Duet.sh
+/out/
+/build/
+/work/

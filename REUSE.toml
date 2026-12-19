@@ -1,0 +1,24 @@
+version = 1
+SPDX-PackageName = "kindle-oasis-android11"
+SPDX-PackageDownloadLocation = "NOASSERTION"
+
+# Project code and docs: Apache-2.0
+[[annotations]]
+path = "**"
+precedence = "closest"
+SPDX-FileCopyrightText = "2026 The Kindle Oasis Android 11 port authors"
+SPDX-License-Identifier = "Apache-2.0"
+
+# Boot chain, preinit/launcher scripts, kernel patch and EPDC tools: GPL-2.0-only
+[[annotations]]
+path = ["boot/**", "patches/kernel/**", "scripts/local-a11/a10-init*", "scripts/local-a11/a11-launcher*.sh", "scripts/local-a11/epdc-*.c", "scripts/final-fixes/engine-guard.h"]
+precedence = "closest"
+SPDX-FileCopyrightText = "2026 The Kindle Oasis Android 11 port authors"
+SPDX-License-Identifier = "GPL-2.0-only"
+
+# SHA-256 implementation
+[[annotations]]
+path = ["boot/handoff/sha256.c", "boot/handoff/sha256.h"]
+precedence = "closest"
+SPDX-FileCopyrightText = "Brad Conte"
+SPDX-License-Identifier = "LicenseRef-BradConte-PublicDomain"

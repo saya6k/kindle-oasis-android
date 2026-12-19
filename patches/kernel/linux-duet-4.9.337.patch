@@ -1,0 +1,3403 @@
+diff --git a/arch/arm/boot/dts/Makefile b/arch/arm/boot/dts/Makefile
+index 9a5ed1c3..6abc8149 100644
+--- a/arch/arm/boot/dts/Makefile
++++ b/arch/arm/boot/dts/Makefile
+@@ -446,7 +446,7 @@ dtb-$(CONFIG_SOC_IMX6Q) += \
+ 	imx6qp-sabresd-ldo-pcie-cert.dtb \
+ 	imx6qp-sabresd.dtb
+ dtb-$(CONFIG_SOC_IMX6SL) += \
+-	imx6sl-e70q10.dtb imx6sl-duet-probe.dtb \
++	imx6sl-e70q10.dtb imx6sl-duet-probe.dtb imx6sl-duet.dtb \
+ 	imx6sl-evk.dtb \
+ 	imx6sl-evk-ldo.dtb \
+ 	imx6sl-evk-csi.dtb \
+diff --git a/arch/arm/boot/dts/imx6sl-duet.dts b/arch/arm/boot/dts/imx6sl-duet.dts
+new file mode 100644
+index 00000000..81806f18
+--- /dev/null
++++ b/arch/arm/boot/dts/imx6sl-duet.dts
+@@ -0,0 +1,526 @@
++/*
++ * Kindle Oasis 1 (Lab126 Wario/duet) on Linux 4.9: handoff probe.
++ * UART1 console, USB OTG1 as a gadget, watchdog, I2C1 (MAX77696: the init puts
++ * back what the handoff leaves at suspend values, and its EPD block powers the
++ * panel), and the EPDC.  Other pins stay as the stock kernel left them, the rest
++ * of the MAX77696 has no driver yet, and the stock system runs VDDARM/VDDSOC in LDO bypass
++ * (board-mx6sl_wario.c sets LDO_MODE_BYPASSED), so nothing here may change a
++ * CPU or bus voltage or frequency: no OPP table for cpufreq, no busfreq node.
++ */
++/dts-v1/;
++
++#include <dt-bindings/gpio/gpio.h>
++#include <dt-bindings/input/input.h>
++#include <dt-bindings/interrupt-controller/irq.h>
++#include "imx6sl.dtsi"
++
++/ {
++	model = "Amazon Kindle Oasis (duet)";
++	compatible = "amazon,duet", "fsl,imx6sl";
++
++	chosen {
++		stdout-path = &uart1;
++	};
++
++	/* The touch shim (cyttsp4-duet.c) finds I2C2 as i2c1. */
++	aliases {
++		i2c0 = &i2c1;
++		i2c1 = &i2c2;
++		i2c2 = &i2c3;
++	};
++
++	/*
++	 * The page-turn keys (readom 1058): GPIO5_14 up, GPIO5_11 down, active
++	 * low, the stock gpiokey.ko's name and debounce times.
++	 */
++	gpio-keys {
++		compatible = "gpio-keys";
++		label = "gpiokey";
++		pinctrl-names = "default";
++		pinctrl-0 = <&pinctrl_page_keys>;
++
++		page-up {
++			label = "gpiokey-pgup";
++			gpios = <&gpio5 14 GPIO_ACTIVE_LOW>;
++			linux,code = <KEY_PAGEUP>;
++			debounce-interval = <24>;
++			wakeup-source;
++		};
++
++		page-down {
++			label = "gpiokey-pgdn";
++			gpios = <&gpio5 11 GPIO_ACTIVE_LOW>;
++			linux,code = <KEY_PAGEDOWN>;
++			debounce-interval = <40>;
++			wakeup-source;
++		};
++	};
++
++	/*
++	 * Broadcom BCM4343W Bluetooth rfkill (BT_REG_ON GPIO2_19 active high,
++	 * BT_DEV_WAKE GPIO5_13 active low as in stock bt_pwr_ctrl.c).
++	 */
++	bt-rfkill {
++		compatible = "amazon,duet-bt-rfkill";
++		pinctrl-names = "default";
++		pinctrl-0 = <&pinctrl_bt>;
++		reset-gpios = <&gpio2 19 GPIO_ACTIVE_HIGH>;
++		wake-gpios = <&gpio5 13 GPIO_ACTIVE_LOW>;
++	};
++
++	/*
++	 * Kindle Oasis battery cover ("soda"): bit-banged I2C to SN27741 fuel
++	 * gauge (0x55) and SMB1358 charger (0x1b), plus external USB detect.
++	 */
++	soda {
++		compatible = "amazon,duet-soda";
++		pinctrl-names = "default";
++		pinctrl-0 = <&pinctrl_soda>;
++		scl-gpios = <&gpio2 7 GPIO_ACTIVE_HIGH>;
++		sda-gpios = <&gpio2 8 GPIO_ACTIVE_HIGH>;
++		otg-sw-gpios = <&gpio2 9 GPIO_ACTIVE_HIGH>;
++		boost-gpios = <&gpio2 12 GPIO_ACTIVE_HIGH>;
++		sda-pu-gpios = <&gpio2 14 GPIO_ACTIVE_HIGH>;
++		vbus-en-gpios = <&gpio4 16 GPIO_ACTIVE_HIGH>;
++		ext-chg-gpios = <&gpio5 15 GPIO_ACTIVE_LOW>;
++	};
++
++	/*
++	 * Cover (Hall sensor) on GPIO4_7: on boards after HVT1 high means a cover
++	 * is on (stock gpio_hallsensor_detect). SW_LID, as readom 0201 reports it.
++	 */
++	hall {
++		compatible = "gpio-keys";
++		label = "wario_hall";
++		pinctrl-names = "default";
++		pinctrl-0 = <&pinctrl_hall>;
++
++		cover {
++			label = "hall sensor";
++			gpios = <&gpio4 7 GPIO_ACTIVE_HIGH>;
++			linux,input-type = <EV_SW>;
++			linux,code = <SW_LID>;
++			debounce-interval = <20>;
++			wakeup-source;
++		};
++	};
++
++	/* Replaced by the stock U-Boot's ATAG_MEM tags (ARM_ATAG_DTB_COMPAT). */
++	memory {
++		device_type = "memory";
++		reg = <0x80000000 0x1f000000>;
++	};
++
++	reserved-memory {
++		linux,cma {
++			size = <0x2000000>;
++		};
++
++		/*
++		 * Where the stock kernel keeps its printk ring (log_pos_goal=0x8fff0000,
++		 * 32 KiB): after a reset it copies the old contents to /proc/printkbuf,
++		 * which the launcher saves as previous-kernel.txt. The console zone is
++		 * plain text, so this kernel's log comes back the same way.
++		 */
++		ramoops@8fff0000 {
++			compatible = "ramoops";
++			reg = <0x8fff0000 0x8000>;
++			console-size = <0x8000>;
++		};
++	};
++
++	soc {
++		/delete-node/ busfreq;
++	};
++
++	/*
++	 * BCM4343W on USDHC3: WL_REG_ON is GPIO2_15 (LCD_CLK pad), high = on
++	 * (stock mx6_wario_gpio.c brcm_gpio_wifi_power_enable).
++	 */
++	wifi_pwrseq: wifi-pwrseq {
++		compatible = "mmc-pwrseq-simple";
++		pinctrl-names = "default";
++		pinctrl-0 = <&pinctrl_wifi_ctrl>;
++		reset-gpios = <&gpio2 15 GPIO_ACTIVE_LOW>;
++		post-power-on-delay-ms = <200>;
++	};
++
++	/* The EPDC driver asks for V3P3; on the Oasis nothing switches it. */
++	epd_v3p3: regulator-epd-v3p3 {
++		compatible = "regulator-fixed";
++		regulator-name = "V3P3";
++	};
++};
++
++&epdc {
++	pinctrl-names = "default";
++	pinctrl-0 = <&pinctrl_epdc>;
++	V3P3-supply = <&epd_v3p3>;
++	DISPLAY-supply = <&epd_display>;
++	VCOM-supply = <&epd_vcom>;
++	status = "okay";
++};
++
++&pxp {
++	status = "okay";
++};
++
++&iomuxc {
++	duet {
++		/* 0x80000000: keep the pad settings the stock kernel programmed. */
++		pinctrl_epdc: epdcgrp {
++			fsl,pins = <
++				MX6SL_PAD_EPDC_D0__EPDC_DATA00 0x80000000
++				MX6SL_PAD_EPDC_D1__EPDC_DATA01 0x80000000
++				MX6SL_PAD_EPDC_D2__EPDC_DATA02 0x80000000
++				MX6SL_PAD_EPDC_D3__EPDC_DATA03 0x80000000
++				MX6SL_PAD_EPDC_D4__EPDC_DATA04 0x80000000
++				MX6SL_PAD_EPDC_D5__EPDC_DATA05 0x80000000
++				MX6SL_PAD_EPDC_D6__EPDC_DATA06 0x80000000
++				MX6SL_PAD_EPDC_D7__EPDC_DATA07 0x80000000
++				MX6SL_PAD_EPDC_GDCLK__EPDC_GDCLK 0x80000000
++				MX6SL_PAD_EPDC_GDSP__EPDC_GDSP 0x80000000
++				MX6SL_PAD_EPDC_GDOE__EPDC_GDOE 0x80000000
++				MX6SL_PAD_EPDC_SDCLK__EPDC_SDCLK_P 0x80000000
++				MX6SL_PAD_EPDC_SDOE__EPDC_SDOE 0x80000000
++				MX6SL_PAD_EPDC_SDLE__EPDC_SDLE 0x80000000
++				MX6SL_PAD_EPDC_SDCE0__EPDC_SDCE0 0x80000000
++			>;
++		};
++
++		pinctrl_pmic_irq: pmicirqgrp {
++			fsl,pins = <
++				MX6SL_PAD_FEC_MDIO__GPIO4_IO20 0x80000000
++			>;
++		};
++
++		pinctrl_wifi_ctrl: wifictrlgrp {
++			fsl,pins = <
++				MX6SL_PAD_LCD_CLK__GPIO2_IO15 0x80000000	/* WL_REG_ON */
++				MX6SL_PAD_KEY_ROW3__GPIO3_IO31 0x80000000	/* WIFI_WAKE_ON_LAN_B */
++			>;
++		};
++
++		/* eMMC, 8 bits, pads as stock left them. */
++		pinctrl_usdhc2: usdhc2grp {
++			fsl,pins = <
++				MX6SL_PAD_SD2_CLK__SD2_CLK 0x80000000
++				MX6SL_PAD_SD2_CMD__SD2_CMD 0x80000000
++				MX6SL_PAD_SD2_DAT0__SD2_DATA0 0x80000000
++				MX6SL_PAD_SD2_DAT1__SD2_DATA1 0x80000000
++				MX6SL_PAD_SD2_DAT2__SD2_DATA2 0x80000000
++				MX6SL_PAD_SD2_DAT3__SD2_DATA3 0x80000000
++				MX6SL_PAD_SD2_DAT4__SD2_DATA4 0x80000000
++				MX6SL_PAD_SD2_DAT5__SD2_DATA5 0x80000000
++				MX6SL_PAD_SD2_DAT6__SD2_DATA6 0x80000000
++				MX6SL_PAD_SD2_DAT7__SD2_DATA7 0x80000000
++			>;
++		};
++
++		/* SDIO at 1.8 V as stock set it up (ESDHC_ALWAYS_18V). */
++		pinctrl_usdhc3: usdhc3grp {
++			fsl,pins = <
++				MX6SL_PAD_SD3_CLK__SD3_CLK 0x80000000
++				MX6SL_PAD_SD3_CMD__SD3_CMD 0x80000000
++				MX6SL_PAD_SD3_DAT0__SD3_DATA0 0x80000000
++				MX6SL_PAD_SD3_DAT1__SD3_DATA1 0x80000000
++				MX6SL_PAD_SD3_DAT2__SD3_DATA2 0x80000000
++				MX6SL_PAD_SD3_DAT3__SD3_DATA3 0x80000000
++			>;
++		};
++
++		pinctrl_page_keys: pagekeysgrp {
++			fsl,pins = <
++				MX6SL_PAD_SD1_CMD__GPIO5_IO14 0x80000000
++				MX6SL_PAD_SD1_DAT0__GPIO5_IO11 0x80000000
++			>;
++		};
++
++		pinctrl_hall: hallgrp {
++			fsl,pins = <
++				MX6SL_PAD_KEY_ROW7__GPIO4_IO07 0x80000000
++			>;
++		};
++
++		/* 0xc0000000: SION as stock set it, pad settings left alone. */
++		pinctrl_i2c2: i2c2grp {
++			fsl,pins = <
++				MX6SL_PAD_I2C2_SCL__I2C2_SCL 0xc0000000
++				MX6SL_PAD_I2C2_SDA__I2C2_SDA 0xc0000000
++				MX6SL_PAD_KEY_ROW5__GPIO4_IO03 0x80000000	/* TOUCH_INTB */
++				MX6SL_PAD_KEY_ROW6__GPIO4_IO05 0x80000000	/* TOUCH_RST */
++			>;
++		};
++
++		/* Stock routes I2C3 to the EPDC_SDCE2/3 pads (ALT1). */
++		pinctrl_i2c3: i2c3grp {
++			fsl,pins = <
++				MX6SL_PAD_EPDC_SDCE2__I2C3_SCL 0xc0000000
++				MX6SL_PAD_EPDC_SDCE3__I2C3_SDA 0xc0000000
++			>;
++		};
++
++		pinctrl_accel: accelgrp {
++			fsl,pins = <
++				MX6SL_PAD_KEY_COL6__GPIO4_IO04 0x80000000	/* ACCINT1 */
++			>;
++		};
++
++		pinctrl_epd_pok: epdpokgrp {
++			fsl,pins = <
++				MX6SL_PAD_EPDC_PWRSTAT__GPIO2_IO13 0x80000000
++			>;
++		};
++
++		/* Broadcom BCM4343W Bluetooth on UART3 (stock uart3_iomux_config.c). */
++		pinctrl_uart3: uart3grp {
++			fsl,pins = <
++				MX6SL_PAD_EPDC_VCOM0__UART3_RX_DATA 0x1b0b1
++				MX6SL_PAD_EPDC_VCOM1__UART3_TX_DATA 0x1b0b1
++				MX6SL_PAD_EPDC_BDR0__UART3_RTS_B 0x1b0b1
++				MX6SL_PAD_EPDC_BDR1__UART3_CTS_B 0x1b0b1
++			>;
++		};
++
++		pinctrl_bt: btgrp {
++			fsl,pins = <
++				MX6SL_PAD_LCD_RESET__GPIO2_IO19 0x80000000	/* BT_REG_ON */
++				MX6SL_PAD_SD1_DAT2__GPIO5_IO13 0x80000000	/* BT_DEV_WAKE */
++				MX6SL_PAD_KEY_ROW2__GPIO3_IO29 0x80000000	/* BT_HOST_WAKE */
++			>;
++		};
++
++		/* Battery cover ("soda") GPIOs: keep stock pad defaults (SDA/PU switched in driver). */
++		pinctrl_soda: sodagrp {
++			fsl,pins = <
++				MX6SL_PAD_EPDC_PWRCTRL0__GPIO2_IO07 0x80000000	/* SODA_I2C_SCL */
++				MX6SL_PAD_EPDC_PWRCTRL1__GPIO2_IO08 0x80000000	/* SODA_I2C_SDA / DOCK_IRQ */
++				MX6SL_PAD_EPDC_PWRCTRL2__GPIO2_IO09 0x80000000	/* SODA_OTG_SW */
++				MX6SL_PAD_EPDC_PWRINT__GPIO2_IO12 0x80000000	/* SODA_BOOST */
++				MX6SL_PAD_EPDC_PWRWAKEUP__GPIO2_IO14 0x80000000	/* SODA_I2C_SDA_PU */
++				MX6SL_PAD_FEC_TXD1__GPIO4_IO16 0x80000000	/* SODA_VBUS_ENABLE */
++				MX6SL_PAD_SD1_CLK__GPIO5_IO15 0x80000000	/* SODA_CHG_DET_L */
++			>;
++		};
++	};
++};
++
++/*
++ * LDO bypass, as stock: VDDARM and VDDSOC come straight from MAX77696 BUCK1
++ * and BUCK2, so cpufreq sets those.  The stock mx6sl_cpu_op_1G table.
++ */
++&cpu0 {
++	operating-points = <
++		/* kHz    uV */
++		996000  1250000
++		396000   950000
++	>;
++	fsl,soc-operating-points = <
++		/* ARM kHz  SOC uV */
++		996000      1200000
++		396000      1150000
++	>;
++	arm-supply = <&sw1_vddcore>;
++	soc-supply = <&sw2_vddsoc>;
++};
++
++&uart1 {
++	status = "okay";
++};
++
++&uart3 {
++	pinctrl-names = "default";
++	pinctrl-0 = <&pinctrl_uart3>;
++	assigned-clocks = <&clks IMX6SL_CLK_UART_SEL>;
++	assigned-clock-parents = <&clks IMX6SL_CLK_PLL3_80M>;
++	fsl,uart-has-rtscts;
++	status = "okay";
++};
++
++/* The MAX77696 at 0x3C: the probe's init puts back the three registers the
++ * stock suspend path leaves at their suspend values (boot/handoff-init). */
++&i2c1 {
++	clock-frequency = <100000>;
++	status = "okay";
++
++	pmic: pmic@3c {
++		compatible = "maxim,max77696";
++		reg = <0x3c>;
++		pinctrl-names = "default";
++		pinctrl-0 = <&pinctrl_pmic_irq>;
++		interrupt-parent = <&gpio4>;
++		interrupts = <20 IRQ_TYPE_LEVEL_LOW>;	/* FEC_MDIO, the stock "PMIC IRQ" */
++		interrupt-controller;
++		#interrupt-cells = <2>;
++		system-power-controller;
++
++		/*
++		 * Only rails the kernel has a reason to touch are described; the
++		 * rest register with no constraints and stay as the stock system
++		 * and the handoff left them.  Voltages from the stock board file
++		 * and cpu_op-mx6.c (mx6sl_cpu_op_1G).
++		 */
++		regulators {
++			sw1_vddcore: buck1 {
++				regulator-name = "SW1_VDDCORE";
++				regulator-min-microvolt = <950000>;
++				regulator-max-microvolt = <1250000>;
++				regulator-always-on;
++				regulator-boot-on;
++			};
++			sw2_vddsoc: buck2 {
++				regulator-name = "SW2_VDDSOC";
++				regulator-min-microvolt = <1150000>;
++				regulator-max-microvolt = <1200000>;
++				regulator-always-on;
++				regulator-boot-on;
++			};
++			usb_gadget_phy: ldo2 {
++				regulator-name = "USB_GADGET_PHY";
++				regulator-always-on;
++			};
++			disp_gated: lsw1 {
++				regulator-name = "DISP_GATED";
++				regulator-always-on;
++			};
++			/*
++			 * Touch controller supplies (stock LSW2/LSW3 consumers). The stock
++			 * suspend path the handoff came through leaves them off, and the
++			 * controller does not answer on I2C until both are on.
++			 */
++			touch_vddd: lsw2 {
++				regulator-name = "TOUCH_VDDD";
++				regulator-always-on;
++			};
++			touch_vdda: lsw3 {
++				regulator-name = "TOUCH_VDDA";
++				regulator-always-on;
++			};
++		};
++
++		epd {
++			compatible = "amazon,duet-max77696-epd";
++			pinctrl-names = "default";
++			pinctrl-0 = <&pinctrl_epd_pok>;
++			pwrgood-gpios = <&gpio2 13 GPIO_ACTIVE_HIGH>;
++
++			regulators {
++				epd_display: DISPLAY {
++					regulator-name = "DISPLAY";
++				};
++				epd_vcom: VCOM {
++					regulator-name = "VCOM";
++				};
++			};
++		};
++	};
++
++	/* The MAX77696's other I2C functions. */
++	fuel-gauge@34 {
++		compatible = "maxim,max17047";
++		reg = <0x34>;
++	};
++
++	uic@35 {
++		compatible = "maxim,max77696-uic";
++		reg = <0x35>;
++		fsl,anatop = <&anatop>;
++	};
++
++	rtc@68 {
++		compatible = "maxim,max77696-rtc";
++		reg = <0x68>;
++		interrupt-parent = <&pmic>;
++		interrupts = <3 IRQ_TYPE_NONE>;
++	};
++};
++
++/*
++ * Touch: Cypress Gen4 at 0x24, registered with its platform data by
++ * cyttsp4-duet.c (no device-tree binding in the mainline driver).
++ */
++&i2c2 {
++	clock-frequency = <350000>;	/* stock mx6_arm2_i2c1_data */
++	pinctrl-names = "default";
++	pinctrl-0 = <&pinctrl_i2c2>;
++	status = "okay";
++};
++
++/* Accelerometer: Bosch BMA222E (chip ID 0xF8 read on this Oasis) at 0x18, INT1 on GPIO4_4. */
++&i2c3 {
++	clock-frequency = <350000>;	/* stock mx6_arm2_i2c2_data */
++	pinctrl-names = "default";
++	pinctrl-0 = <&pinctrl_i2c3>;
++	status = "okay";
++
++	accelerometer@18 {
++		compatible = "bosch,bma222e";
++		reg = <0x18>;
++		pinctrl-names = "default";
++		pinctrl-0 = <&pinctrl_accel>;
++		interrupt-parent = <&gpio4>;
++		interrupts = <4 IRQ_TYPE_EDGE_RISING>;
++	};
++};
++
++/* As the E70Q10 tree has it ("otg"): with "peripheral" the controller bound
++ * but never answered the host on this board (probe of 2026-12-03). */
++&usbotg1 {
++	dr_mode = "otg";
++	disable-over-current;
++	status = "okay";
++};
++
++/*
++ * The eMMC (stock mx6_arm2_sd2_data: always present, 8 bits). It holds the
++ * Kindle system: nothing here writes to it except through the files on the
++ * user store that the Android preinit maps.
++ */
++&usdhc2 {
++	pinctrl-names = "default";
++	pinctrl-0 = <&pinctrl_usdhc2>;
++	bus-width = <8>;
++	non-removable;
++	no-1-8-v;
++	keep-power-in-suspend;
++	status = "okay";
++};
++
++&usdhc3 {
++	pinctrl-names = "default";
++	pinctrl-0 = <&pinctrl_usdhc3>;
++	bus-width = <4>;
++	non-removable;
++	keep-power-in-suspend;
++	mmc-pwrseq = <&wifi_pwrseq>;
++	#address-cells = <1>;
++	#size-cells = <0>;
++	status = "okay";
++
++	/* Out-of-band interrupt: GPIO3_31, active-high level (backports 0004). */
++	brcmf: wifi@1 {
++		compatible = "brcm,bcm4329-fmac";
++		reg = <1>;
++		interrupt-parent = <&gpio3>;
++		interrupts = <31 IRQ_TYPE_LEVEL_HIGH>;
++		interrupt-names = "host-wake";
++	};
++};
++
++&wdog1 {
++	status = "okay";
++};
++
++/* The MAX77696 RTC keeps the time (and is rtc0). */
++&snvs_rtc {
++	status = "disabled";
++};
++
++/* Stock power-off goes through the MAX77696, not SNVS PMIC_ON_REQ. */
++&snvs_poweroff {
++	status = "disabled";
++};
++
++&gpu {
++	status = "disabled";
++};
+diff --git a/arch/arm/mach-imx/suspend-imx6.S b/arch/arm/mach-imx/suspend-imx6.S
+index b8ad48fc..99d2e296 100644
+--- a/arch/arm/mach-imx/suspend-imx6.S
++++ b/arch/arm/mach-imx/suspend-imx6.S
+@@ -1,5 +1,5 @@
+ /*
+- * Copyright 2014-2015 Freescale Semiconductor, Inc.
++ * Copyright 2014 Freescale Semiconductor, Inc.
+  *
+  * The code contained herein is licensed under the GNU General Public
+  * License. You may obtain a copy of the GNU General Public License
+@@ -47,32 +47,23 @@
+ #define PM_INFO_RESUME_ADDR_OFFSET		0x4
+ #define PM_INFO_DDR_TYPE_OFFSET			0x8
+ #define PM_INFO_PM_INFO_SIZE_OFFSET		0xC
+-#define PM_INFO_MX6Q_MMDC0_P_OFFSET		0x10
+-#define PM_INFO_MX6Q_MMDC0_V_OFFSET		0x14
+-#define PM_INFO_MX6Q_MMDC1_P_OFFSET		0x18
+-#define PM_INFO_MX6Q_MMDC1_V_OFFSET		0x1C
+-#define PM_INFO_MX6Q_SRC_P_OFFSET		0x20
+-#define PM_INFO_MX6Q_SRC_V_OFFSET		0x24
+-#define PM_INFO_MX6Q_IOMUXC_P_OFFSET	0x28
+-#define PM_INFO_MX6Q_IOMUXC_V_OFFSET	0x2C
+-#define PM_INFO_MX6Q_CCM_P_OFFSET		0x30
+-#define PM_INFO_MX6Q_CCM_V_OFFSET		0x34
+-#define PM_INFO_MX6Q_GPC_P_OFFSET		0x38
+-#define PM_INFO_MX6Q_GPC_V_OFFSET		0x3C
+-#define PM_INFO_MX6Q_L2_P_OFFSET		0x40
+-#define PM_INFO_MX6Q_L2_V_OFFSET		0x44
+-#define PM_INFO_MX6Q_ANATOP_P_OFFSET	0x48
+-#define PM_INFO_MX6Q_ANATOP_V_OFFSET	0x4C
+-#define PM_INFO_MX6Q_TTBR1_V_OFFSET		0x50
+-#define PM_INFO_MMDC_IO_NUM_OFFSET		0x54
+-#define PM_INFO_MMDC_IO_VAL_OFFSET		0x58
+-/* below offsets depends on MX6_MAX_MMDC_IO_NUM(36) definition */
+-#define PM_INFO_MMDC_NUM_OFFSET			0x208
+-#define PM_INFO_MMDC_VAL_OFFSET			0x20C
++#define PM_INFO_MX6Q_MMDC_P_OFFSET		0x10
++#define PM_INFO_MX6Q_MMDC_V_OFFSET		0x14
++#define PM_INFO_MX6Q_SRC_P_OFFSET		0x18
++#define PM_INFO_MX6Q_SRC_V_OFFSET		0x1C
++#define PM_INFO_MX6Q_IOMUXC_P_OFFSET		0x20
++#define PM_INFO_MX6Q_IOMUXC_V_OFFSET		0x24
++#define PM_INFO_MX6Q_CCM_P_OFFSET		0x28
++#define PM_INFO_MX6Q_CCM_V_OFFSET		0x2C
++#define PM_INFO_MX6Q_GPC_P_OFFSET		0x30
++#define PM_INFO_MX6Q_GPC_V_OFFSET		0x34
++#define PM_INFO_MX6Q_L2_P_OFFSET		0x38
++#define PM_INFO_MX6Q_L2_V_OFFSET		0x3C
++#define PM_INFO_MMDC_IO_NUM_OFFSET		0x40
++#define PM_INFO_MMDC_IO_VAL_OFFSET		0x44
+ 
+ #define MX6Q_SRC_GPR1	0x20
+ #define MX6Q_SRC_GPR2	0x24
+-#define MX6Q_MMDC_MISC	0x18
+ #define MX6Q_MMDC_MAPSR	0x404
+ #define MX6Q_MMDC_MPDGCTRL0	0x83c
+ #define MX6Q_GPC_IMR1	0x08
+@@ -80,48 +71,9 @@
+ #define MX6Q_GPC_IMR3	0x10
+ #define MX6Q_GPC_IMR4	0x14
+ #define MX6Q_CCM_CCR	0x0
+-#define MX6Q_ANATOP_CORE	0x140
+ 
+ 	.align 3
+-
+-	/* Check if the cpu is cortex-a7 */
+-	.macro is_cortex_a7
+-
+-	/* Read the primary cpu number is MPIDR */
+-	mrc     p15, 0, r5, c0, c0, 0
+-	ldr     r6, =0xfff0
+-	and     r5, r5, r6
+-	ldr     r6, =0xc070
+-	cmp     r5, r6
+-
+-	.endm
+-
+-	.macro  disable_l1_cache
+-
+-	/*
+-	 * Flush all data from the L1 data cache before disabling
+-	 * SCTLR.C bit.
+-	 */
+-	push    {r0 - r10, lr}
+-	ldr     r7, =v7_flush_dcache_all
+-	mov     lr, pc
+-	mov     pc, r7
+-	pop     {r0 - r10, lr}
+-
+-	/* disable d-cache */
+-	mrc     p15, 0, r7, c1, c0, 0
+-	bic     r7, r7, #(1 << 2)
+-	mcr     p15, 0, r7, c1, c0, 0
+-	dsb
+-	isb
+-
+-	push    {r0 -r10, lr}
+-	ldr     r7, = v7_flush_dcache_all
+-	mov     lr, pc
+-	mov     pc , r7
+-	pop     {r0 -r10, lr}
+-
+-	.endm
++	.arm
+ 
+ 	.macro  sync_l2_cache
+ 
+@@ -141,8 +93,29 @@
+ 
+ 	.endm
+ 
+-	/* r11 must be MMDC base address */
+-	.macro reset_read_fifo
++	.macro	resume_mmdc
++
++	/* restore MMDC IO */
++	cmp	r5, #0x0
++	ldreq	r11, [r0, #PM_INFO_MX6Q_IOMUXC_V_OFFSET]
++	ldrne	r11, [r0, #PM_INFO_MX6Q_IOMUXC_P_OFFSET]
++
++	ldr	r6, [r0, #PM_INFO_MMDC_IO_NUM_OFFSET]
++	ldr	r7, =PM_INFO_MMDC_IO_VAL_OFFSET
++	add	r7, r7, r0
++1:
++	ldr	r8, [r7], #0x4
++	ldr	r9, [r7], #0x4
++	str	r9, [r11, r8]
++	subs	r6, r6, #0x1
++	bne	1b
++
++	cmp	r5, #0x0
++	ldreq	r11, [r0, #PM_INFO_MX6Q_MMDC_V_OFFSET]
++	ldrne	r11, [r0, #PM_INFO_MX6Q_MMDC_P_OFFSET]
++
++	cmp	r3, #IMX_DDR_TYPE_LPDDR2
++	bne	4f
+ 
+ 	/* reset read FIFO, RST_RD_FIFO */
+ 	ldr	r7, =MX6Q_MMDC_MPDGCTRL0
+@@ -162,294 +135,23 @@
+ 	ldr	r6, [r11, r7]
+ 	ands	r6, r6, #(1 << 31)
+ 	bne	3b
+-
+-	/* check if lppdr2 2 channel mode is enabled */
+-	ldr	r7, =MX6Q_MMDC_MISC
+-	ldr	r6, [r11, r7]
+-	ands	r6, r6, #(1 << 2)
+-	beq	6f
+-
+-	ldr	r7, =MX6Q_MMDC_MPDGCTRL0
+-	ldr	r6, [r12, r7]
+-	orr     r6, r6, #(1 << 31)
+-	str	r6, [r12, r7]
+ 4:
+-	ldr	r6, [r12, r7]
+-	ands	r6, r6, #(1 << 31)
+-	bne	4b
+-
+-	ldr	r6, [r12, r7]
+-	orr     r6, r6, #(1 << 31)
+-	str	r6, [r12, r7]
+-5:
+-	ldr	r6, [r12, r7]
+-	ands	r6, r6, #(1 << 31)
+-	bne	5b
+-
+-6:
+-	.endm
+-
+-	/* r11 must be MMDC base address */
+-	.macro mmdc_out_and_auto_self_refresh
+-
+ 	/* let DDR out of self-refresh */
+ 	ldr	r7, [r11, #MX6Q_MMDC_MAPSR]
+ 	bic	r7, r7, #(1 << 21)
+ 	str	r7, [r11, #MX6Q_MMDC_MAPSR]
+-7:
++5:
+ 	ldr	r7, [r11, #MX6Q_MMDC_MAPSR]
+ 	ands	r7, r7, #(1 << 25)
+-	bne	7b
++	bne	5b
+ 
+ 	/* enable DDR auto power saving */
+ 	ldr	r7, [r11, #MX6Q_MMDC_MAPSR]
+ 	bic	r7, r7, #0x1
+ 	str	r7, [r11, #MX6Q_MMDC_MAPSR]
+ 
+-	/* check if lppdr2 2 channel mode is enabled */
+-	ldr	r7, =MX6Q_MMDC_MISC
+-	ldr	r6, [r11, r7]
+-	ands	r6, r6, #(1 << 2)
+-	beq	9f
+-
+-	ldr	r7, [r12, #MX6Q_MMDC_MAPSR]
+-	bic	r7, r7, #(1 << 21)
+-	str	r7, [r12, #MX6Q_MMDC_MAPSR]
+-8:
+-	ldr	r7, [r12, #MX6Q_MMDC_MAPSR]
+-	ands	r7, r7, #(1 << 25)
+-	bne	8b
+-
+-	ldr	r7, [r12, #MX6Q_MMDC_MAPSR]
+-	bic	r7, r7, #0x1
+-	str	r7, [r12, #MX6Q_MMDC_MAPSR]
+-9:
+-	.endm
+-
+-	/* r10 must be iomuxc base address */
+-	.macro resume_iomuxc_gpr
+-
+-	add	r10, r10, #0x4000
+-	/* IOMUXC GPR DRAM_RESET_BYPASS */
+-	ldr	r4, [r10, #0x8]
+-	bic	r4, r4, #(0x1 << 27)
+-	str	r4, [r10, #0x8]
+-	/* IOMUXC GPR DRAM_CKE_BYPASS */
+-	ldr	r4, [r10, #0x8]
+-	bic	r4, r4, #(0x1 << 31)
+-	str	r4, [r10, #0x8]
+-
+-	.endm
+-
+-	.macro	resume_io
+-
+-	/* restore MMDC IO */
+-	cmp	r5, #0x0
+-	ldreq	r10, [r0, #PM_INFO_MX6Q_IOMUXC_V_OFFSET]
+-	ldrne	r10, [r0, #PM_INFO_MX6Q_IOMUXC_P_OFFSET]
+-
+-	ldr	r6, [r0, #PM_INFO_MMDC_IO_NUM_OFFSET]
+-	ldr	r7, =PM_INFO_MMDC_IO_VAL_OFFSET
+-	add	r7, r7, r0
+-10:
+-	ldr	r8, [r7], #0x4
+-	ldr	r9, [r7], #0x8
+-	str	r9, [r10, r8]
+-	subs	r6, r6, #0x1
+-	bne	10b
+-
+-	cmp	r5, #0x0
+-	/* Here only MMDC0 is set */
+-	ldreq	r11, [r0, #PM_INFO_MX6Q_MMDC0_V_OFFSET]
+-	ldrne	r11, [r0, #PM_INFO_MX6Q_MMDC0_P_OFFSET]
+-	ldreq	r12, [r0, #PM_INFO_MX6Q_MMDC1_V_OFFSET]
+-	ldrne	r12, [r0, #PM_INFO_MX6Q_MMDC1_P_OFFSET]
+-
+-	reset_read_fifo
+-	mmdc_out_and_auto_self_refresh
+-
+-	.endm
+-
+-	.macro	resume_mmdc_io
+-
+-	cmp	r5, #0x0
+-	ldreq	r10, [r0, #PM_INFO_MX6Q_IOMUXC_V_OFFSET]
+-	ldrne	r10, [r0, #PM_INFO_MX6Q_IOMUXC_P_OFFSET]
+-	ldreq	r11, [r0, #PM_INFO_MX6Q_MMDC0_V_OFFSET]
+-	ldrne	r11, [r0, #PM_INFO_MX6Q_MMDC0_P_OFFSET]
+-
+-	/* resume mmdc iomuxc settings */
+-	ldr	r6, [r0, #PM_INFO_MMDC_IO_NUM_OFFSET]
+-	ldr	r7, =PM_INFO_MMDC_IO_VAL_OFFSET
+-	add	r7, r7, r0
+-11:
+-	ldr	r8, [r7], #0x4
+-	ldr	r9, [r7], #0x8
+-	str	r9, [r10, r8]
+-	subs	r6, r6, #0x1
+-	bne	11b
+-
+-	/* check whether we need to restore MMDC */
+-	cmp	r5, #0x0
+-	beq	12f
+-
+-	/* check whether last suspend is with M/F mix off */
+-	ldr	r9, [r0, #PM_INFO_MX6Q_GPC_P_OFFSET]
+-	ldr	r6, [r9, #0x220]
+-	cmp	r6, #0x0
+-	bne	13f
+-12:
+-	resume_iomuxc_gpr
+-	reset_read_fifo
+-
+-	b	17f
+-13:
+-	/* restore MMDC settings */
+-	ldr	r6, [r0, #PM_INFO_MMDC_NUM_OFFSET]
+-	ldr	r7, =PM_INFO_MMDC_VAL_OFFSET
+-	add	r7, r7, r0
+-14:
+-	ldr	r8, [r7], #0x4
+-	ldr	r9, [r7], #0x4
+-	str	r9, [r11, r8]
+-	subs	r6, r6, #0x1
+-	bne	14b
+-
+-	/* let DDR enter self-refresh */
+-	ldr	r7, [r11, #MX6Q_MMDC_MAPSR]
+-	orr	r7, r7, #(1 << 20)
+-	str	r7, [r11, #MX6Q_MMDC_MAPSR]
+-15:
+-	ldr	r7, [r11, #MX6Q_MMDC_MAPSR]
+-	ands	r7, r7, #(1 << 24)
+-	beq	15b
+-
+-	resume_iomuxc_gpr
+-	reset_read_fifo
+-
+-	/* let DDR out of self-refresh */
+-	ldr	r7, [r11, #MX6Q_MMDC_MAPSR]
+-	bic	r7, r7, #(1 << 20)
+-	str	r7, [r11, #MX6Q_MMDC_MAPSR]
+-16:
+-	ldr	r7, [r11, #MX6Q_MMDC_MAPSR]
+-	ands	r7, r7, #(1 << 24)
+-	bne	16b
+-
+-	/* kick off MMDC */
+-	ldr	r4, =0x0
+-	str	r4, [r11, #0x1c]
+-
+-17:
+-	mmdc_out_and_auto_self_refresh
+-
+-	.endm
+-
+-	.macro store_ttbr1
+-
+-	/* Store TTBR1 to pm_info->ttbr1 */
+-	mrc	p15, 0, r7, c2, c0, 1
+-	str	r7, [r0, #PM_INFO_MX6Q_TTBR1_V_OFFSET]
+-
+-	/* Disable Branch Prediction, Z bit in SCTLR. */
+-	mrc	p15, 0, r6, c1, c0, 0
+-	bic	r6, r6, #0x800
+-	mcr	p15, 0, r6, c1, c0, 0
+-
+-	/* Flush the BTAC. */
+-	ldr	r6, =0x0
+-	mcr	p15, 0, r6, c7, c1, 6
+-
+-	ldr	r6, =iram_tlb_phys_addr
+-	ldr	r6, [r6]
+-	dsb
+-	isb
+-
+-	/* Store the IRAM table in TTBR1 */
+-	mcr	p15, 0, r6, c2, c0, 1
+-	/* Read TTBCR and set PD0=1, N = 1 */
+-	mrc	p15, 0, r6, c2, c0, 2
+-	orr	r6, r6, #0x11
+-	mcr	p15, 0, r6, c2, c0, 2
+-
+-	dsb
+-	isb
+-
+-	/* flush the TLB */
+-	ldr	r6, =0x0
+-	mcr	p15, 0, r6, c8, c3, 0
+-
+-	/* Disable L1 data cache. */
+-	mrc	p15, 0, r6, c1, c0, 0
+-	bic	r6, r6, #0x4
+-	mcr	p15, 0, r6, c1, c0, 0
+-
+-	dsb
+-	isb
+-
+-	is_cortex_a7
+-	beq	17f
+-
+-#ifdef CONFIG_CACHE_L2X0
+-	ldr	r8, [r0, #PM_INFO_MX6Q_L2_V_OFFSET]
+-	mov	r6, #0x0
+-	str	r6, [r8, #0x100]
+-
+-	dsb
+-	isb
+-#endif
+-17:
+-	.endm
+-
+-	.macro restore_ttbr1
+-
+-	is_cortex_a7
+-	beq	18f
+-
+-#ifdef CONFIG_CACHE_L2X0
+-	/* Enable L2. */
+-	ldr	r8, [r0, #PM_INFO_MX6Q_L2_V_OFFSET]
+-	ldr	r7, =0x1
+-	str	r7, [r8, #0x100]
+-#endif
+-
+-18:
+-	/* Enable L1 data cache. */
+-	mrc	p15, 0, r6, c1, c0, 0
+-	orr	r6, r6, #0x4
+-	mcr	p15, 0, r6, c1, c0, 0
+-
+-	dsb
+-	isb
+-
+-	/* Restore TTBCR */
+-	/* Read TTBCR and set PD0=0, N = 0 */
+-	mrc	p15, 0, r6, c2, c0, 2
+-	bic	r6, r6, #0x11
+-	mcr	p15, 0, r6, c2, c0, 2
+-	dsb
+-	isb
+-
+-	/* flush the TLB */
+-	ldr	r6, =0x0
+-	mcr	p15, 0, r6, c8, c3, 0
+-
+-	/* Enable Branch Prediction, Z bit in SCTLR. */
+-	mrc	p15, 0, r6, c1, c0, 0
+-	orr	r6, r6, #0x800
+-	mcr	p15, 0, r6, c1, c0, 0
+-
+-	/* Flush the Branch Target Address Cache (BTAC) */
+-	ldr	r6, =0x0
+-	mcr	p15, 0, r6, c7, c1, 6
+-
+-	/* Restore TTBR1, get the origin ttbr1 from pm info */
+-	ldr	r7, [r0, #PM_INFO_MX6Q_TTBR1_V_OFFSET]
+-	mcr	p15, 0, r7, c2, c0, 1
+-
+ 	.endm
+ 
+-
+ ENTRY(imx6_suspend)
+ 	ldr	r1, [r0, #PM_INFO_PBASE_OFFSET]
+ 	ldr	r2, [r0, #PM_INFO_RESUME_ADDR_OFFSET]
+@@ -484,25 +186,10 @@ ENTRY(imx6_suspend)
+ 	str	r9, [r11, #MX6Q_SRC_GPR1]
+ 	str	r1, [r11, #MX6Q_SRC_GPR2]
+ 
+-	/*
+-	 * Check if the cpu is Cortex-A7, for Cortex-A7
+-	 * the cache implementation is not the same as
+-	 * Cortex-A9, so the cache maintenance operation
+-	 * is different.
+-	 */
+-	is_cortex_a7
+-	beq	a7_dache_flush
+-
+ 	/* need to sync L2 cache before DSM. */
+ 	sync_l2_cache
+-	b	ttbr_store
+-a7_dache_flush:
+-	disable_l1_cache
+-ttbr_store:
+-	store_ttbr1
+-
+-	ldr	r11, [r0, #PM_INFO_MX6Q_MMDC0_V_OFFSET]
+-	ldr	r12, [r0, #PM_INFO_MX6Q_MMDC1_V_OFFSET]
++
++	ldr	r11, [r0, #PM_INFO_MX6Q_MMDC_V_OFFSET]
+ 	/*
+ 	 * put DDR explicitly into self-refresh and
+ 	 * disable automatic power savings.
+@@ -521,59 +208,31 @@ poll_dvfs_set:
+ 	ands	r7, r7, #(1 << 25)
+ 	beq	poll_dvfs_set
+ 
+-	/* check if lppdr2 2 channel mode is enabled */
+-	ldr	r7, =MX6Q_MMDC_MISC
+-	ldr	r6, [r11, r7]
+-	ands	r6, r6, #(1 << 2)
+-	beq	skip_self_refresh_ch1
+-
+-	ldr	r7, [r12, #MX6Q_MMDC_MAPSR]
+-	orr	r7, r7, #0x1
+-	str	r7, [r12, #MX6Q_MMDC_MAPSR]
+-
+-	ldr	r7, [r12, #MX6Q_MMDC_MAPSR]
+-	orr	r7, r7, #(1 << 21)
+-	str	r7, [r12, #MX6Q_MMDC_MAPSR]
+-
+-poll_dvfs_set_ch1:
+-	ldr	r7, [r12, #MX6Q_MMDC_MAPSR]
+-	ands	r7, r7, #(1 << 25)
+-	beq	poll_dvfs_set_ch1
+-
+-skip_self_refresh_ch1:
+-	/* use r11 to store the IO address */
+ 	ldr	r11, [r0, #PM_INFO_MX6Q_IOMUXC_V_OFFSET]
+-	ldr	r6, [r0, #PM_INFO_MMDC_IO_NUM_OFFSET]
++	ldr	r6, =0x0
++	ldr	r7, [r0, #PM_INFO_MMDC_IO_NUM_OFFSET]
+ 	ldr	r8, =PM_INFO_MMDC_IO_VAL_OFFSET
+ 	add	r8, r8, r0
++	/* LPDDR2's last 3 IOs need special setting */
++	cmp	r3, #IMX_DDR_TYPE_LPDDR2
++	subeq	r7, r7, #0x3
+ set_mmdc_io_lpm:
+-	ldr	r7, [r8], #0x8
+-	ldr	r9, [r8], #0x4
+-	str	r9, [r11, r7]
+-	subs	r6, r6, #0x1
++	ldr	r9, [r8], #0x8
++	str	r6, [r11, r9]
++	subs	r7, r7, #0x1
+ 	bne	set_mmdc_io_lpm
+ 
+-	/* check whether it supports Mega/Fast off */
+-	ldr	r6, [r0, #PM_INFO_MMDC_NUM_OFFSET]
+-	cmp	r6, #0x0
+-	beq	set_mmdc_lpm_done
+-
+-	/* IOMUXC GPR DRAM_RESET */
+-	add	r11, r11, #0x4000
+-	ldr	r6, [r11, #0x8]
+-	orr	r6, r6, #(0x1 << 28)
+-	str	r6, [r11, #0x8]
+-
+-	/* IOMUXC GPR DRAM_RESET_BYPASS */
+-	ldr	r6, [r11, #0x8]
+-	orr	r6, r6, #(0x1 << 27)
+-	str	r6, [r11, #0x8]
+-
+-	/* IOMUXC GPR DRAM_CKE_BYPASS */
+-	ldr	r6, [r11, #0x8]
+-	orr	r6, r6, #(0x1 << 31)
+-	str	r6, [r11, #0x8]
+-set_mmdc_lpm_done:
++	cmp 	r3, #IMX_DDR_TYPE_LPDDR2
++	bne	set_mmdc_io_lpm_done
++	ldr	r6, =0x1000
++	ldr	r9, [r8], #0x8
++	str	r6, [r11, r9]
++	ldr	r9, [r8], #0x8
++	str	r6, [r11, r9]
++	ldr	r6, =0x80000
++	ldr	r9, [r8]
++	str	r6, [r11, r9]
++set_mmdc_io_lpm_done:
+ 
+ 	/*
+ 	 * mask all GPC interrupts before
+@@ -633,27 +292,6 @@ rbc_loop:
+ 	subs	r6, r6, #0x1
+ 	bne	rbc_loop
+ 
+-	/*
+-	 * ERR005852 Analog: Transition from Deep Sleep Mode to
+-	 * LDO Bypass Mode may cause the slow response of the
+-	 * VDDARM_CAP output.
+-	 *
+-	 * Software workaround:
+-	 * if internal ldo(VDDARM) bypassed, switch to analog bypass
+-	 * mode (0x1E), prio to entering DSM, and then, revert to the
+-	 * normal bypass mode, when exiting from DSM.
+-	 */
+-	ldr	r11, [r0, #PM_INFO_MX6Q_ANATOP_V_OFFSET]
+-	ldr	r10, [r11, #MX6Q_ANATOP_CORE]
+-	and	r10, r10, #0x1f
+-	cmp	r10, #0x1f
+-	bne	ldo_check_done1
+-ldo_analog_bypass:
+-	ldr	r10, [r11, #MX6Q_ANATOP_CORE]
+-	bic	r10, r10, #0x1f
+-	orr	r10, r10, #0x1e
+-	str	r10, [r11, #MX6Q_ANATOP_CORE]
+-ldo_check_done1:
+ 	/* Zzz, enter stop mode */
+ 	wfi
+ 	nop
+@@ -666,28 +304,8 @@ ldo_check_done1:
+ 	 * wakeup source, system should auto
+ 	 * resume, we need to restore MMDC IO first
+ 	 */
+-	/* restore it with 0x1f if use ldo bypass mode.*/
+-	ldr	r10, [r11, #MX6Q_ANATOP_CORE]
+-	and	r10, r10, #0x1f
+-	cmp	r10, #0x1e
+-	bne	ldo_check_done2
+-ldo_bypass_restore:
+-	ldr	r10, [r11, #MX6Q_ANATOP_CORE]
+-	orr	r10, r10, #0x1f
+-	str	r10, [r11, #MX6Q_ANATOP_CORE]
+-ldo_check_done2:
+ 	mov	r5, #0x0
+-	/* check whether it supports Mega/Fast off */
+-	ldr	r6, [r0, #PM_INFO_MMDC_NUM_OFFSET]
+-	cmp	r6, #0x0
+-	beq	only_resume_io
+-	resume_mmdc_io
+-	b	resume_mmdc_done
+-only_resume_io:
+-	resume_io
+-resume_mmdc_done:
+-
+-	restore_ttbr1
++	resume_mmdc
+ 
+ 	/* return to suspend finish */
+ 	ret	lr
+@@ -702,16 +320,6 @@ resume:
+ 	mcr     p15, 0, r6, c1, c0, 0
+ 	isb
+ 
+-	/* restore it with 0x1f if use ldo bypass mode.*/
+-	ldr	r11, [r0, #PM_INFO_MX6Q_ANATOP_P_OFFSET]
+-	ldr	r7, [r11, #MX6Q_ANATOP_CORE]
+-	and	r7, r7, #0x1f
+-	cmp	r7, #0x1e
+-	bne	ldo_check_done3
+-	ldr	r7, [r11, #MX6Q_ANATOP_CORE]
+-	orr	r7, r7, #0x1f
+-	str	r7, [r11, #MX6Q_ANATOP_CORE]
+-ldo_check_done3:
+ 	/* get physical resume address from pm_info. */
+ 	ldr	lr, [r0, #PM_INFO_RESUME_ADDR_OFFSET]
+ 	/* clear core0's entry and parameter */
+@@ -722,33 +330,7 @@ ldo_check_done3:
+ 
+ 	ldr	r3, [r0, #PM_INFO_DDR_TYPE_OFFSET]
+ 	mov	r5, #0x1
+-	/* check whether it supports Mega/Fast off */
+-	ldr	r6, [r0, #PM_INFO_MMDC_NUM_OFFSET]
+-	cmp	r6, #0x0
+-	beq	dsm_only_resume_io
+-	resume_mmdc_io
+-	b	dsm_resume_mmdc_done
+-dsm_only_resume_io:
+-	ldr	r3, [r0, #PM_INFO_DDR_TYPE_OFFSET]
+-	resume_io
+-dsm_resume_mmdc_done:
++	resume_mmdc
+ 
+ 	ret	lr
+ ENDPROC(imx6_suspend)
+-
+-/*
+- * The following code must assume it is running from physical address
+- * where absolute virtual addresses to the data section have to be
+- * turned into relative ones.
+- */
+-
+-ENTRY(v7_cpu_resume)
+-	bl	v7_invalidate_l1
+-	is_cortex_a7
+-	beq	done
+-#ifdef CONFIG_CACHE_L2X0
+-	bl	l2c310_early_resume
+-#endif
+-done:
+-	b	cpu_resume
+-ENDPROC(v7_cpu_resume)
+diff --git a/drivers/android/Kconfig b/drivers/android/Kconfig
+index 4d4cdc1a..8f317540 100644
+--- a/drivers/android/Kconfig
++++ b/drivers/android/Kconfig
+@@ -32,9 +32,9 @@ config ANDROID_BINDER_DEVICES
+ 	  therefore logically separated from the other devices.
+ 
+ config ANDROID_BINDER_IPC_32BIT
+-	bool
++	bool "Use 32-bit Binder IPC"
+ 	depends on !64BIT && ANDROID_BINDER_IPC
+-	default y
++	default n
+ 	---help---
+ 	  The Binder API has been changed to support both 32 and 64bit
+ 	  applications in a mixed environment.
+diff --git a/drivers/android/binder.c b/drivers/android/binder.c
+index 809505fc..ac525bcc 100644
+--- a/drivers/android/binder.c
++++ b/drivers/android/binder.c
+@@ -329,6 +329,7 @@ struct binder_proc {
+ 	struct mm_struct *vma_vm_mm;
+ 	struct task_struct *tsk;
+ 	struct files_struct *files;
++	const struct cred *cred;
+ 	struct hlist_node deferred_work_node;
+ 	int deferred_work;
+ 	void *buffer;
+@@ -1585,7 +1586,7 @@ static int binder_translate_binder(struct flat_binder_object *fp,
+ 				  (u64)node->cookie);
+ 		return -EINVAL;
+ 	}
+-	if (security_binder_transfer_binder(proc->tsk, target_proc->tsk))
++	if (security_binder_transfer_binder(proc->cred, target_proc->cred))
+ 		return -EPERM;
+ 
+ 	ref = binder_get_ref_for_node(target_proc, node);
+@@ -1625,7 +1626,7 @@ static int binder_translate_handle(struct flat_binder_object *fp,
+ 				  proc->pid, thread->pid, fp->handle);
+ 		return -EINVAL;
+ 	}
+-	if (security_binder_transfer_binder(proc->tsk, target_proc->tsk))
++	if (security_binder_transfer_binder(proc->cred, target_proc->cred))
+ 		return -EPERM;
+ 
+ 	if (ref->node->proc == target_proc) {
+@@ -1695,7 +1696,7 @@ static int binder_translate_fd(int fd,
+ 		ret = -EBADF;
+ 		goto err_fget;
+ 	}
+-	ret = security_binder_transfer_file(proc->tsk, target_proc->tsk, file);
++	ret = security_binder_transfer_file(proc->cred, target_proc->cred, file);
+ 	if (ret < 0) {
+ 		ret = -EPERM;
+ 		goto err_security;
+@@ -1920,8 +1921,8 @@ static void binder_transaction(struct binder_proc *proc,
+ 			return_error = BR_DEAD_REPLY;
+ 			goto err_dead_binder;
+ 		}
+-		if (security_binder_transaction(proc->tsk,
+-						target_proc->tsk) < 0) {
++		if (security_binder_transaction(proc->cred,
++						target_proc->cred) < 0) {
+ 			return_error = BR_FAILED_REPLY;
+ 			goto err_invalid_target_handle;
+ 		}
+@@ -3235,7 +3236,7 @@ static int binder_ioctl_set_ctx_mgr(struct file *filp)
+ 		ret = -EBUSY;
+ 		goto out;
+ 	}
+-	ret = security_binder_set_context_mgr(proc->tsk);
++	ret = security_binder_set_context_mgr(proc->cred);
+ 	if (ret < 0)
+ 		goto out;
+ 	if (uid_valid(context->binder_context_mgr_uid)) {
+@@ -3489,6 +3490,7 @@ static int binder_open(struct inode *nodp, struct file *filp)
+ 		return -ENOMEM;
+ 	get_task_struct(current->group_leader);
+ 	proc->tsk = current->group_leader;
++	proc->cred = get_cred(filp->f_cred);
+ 	INIT_LIST_HEAD(&proc->todo);
+ 	init_waitqueue_head(&proc->wait);
+ 	proc->default_priority = task_nice(current);
+@@ -3708,6 +3710,7 @@ static void binder_deferred_release(struct binder_proc *proc)
+ 	}
+ 
+ 	put_task_struct(proc->tsk);
++	put_cred(proc->cred);
+ 
+ 	binder_debug(BINDER_DEBUG_OPEN_CLOSE,
+ 		     "%s: %d threads %d, nodes %d (ref %d), refs %d, active transactions %d, buffers %d, pages %d\n",
+diff --git a/drivers/clk/imx/clk-imx6sl.c b/drivers/clk/imx/clk-imx6sl.c
+index 17e54ee1..7154d748 100644
+--- a/drivers/clk/imx/clk-imx6sl.c
++++ b/drivers/clk/imx/clk-imx6sl.c
+@@ -468,6 +468,8 @@ static void __init imx6sl_clocks_init(struct device_node *ccm_node)
+         /* Set the UART parent if needed */
+         if (uart_from_osc)
+ 		imx_clk_set_parent(clks[IMX6SL_CLK_UART_SEL], clks[IMX6SL_CLK_UART_OSC_4M]);
++	else
++		imx_clk_set_parent(clks[IMX6SL_CLK_UART_SEL], clks[IMX6SL_CLK_PLL3_80M]);
+ 
+ 	imx_register_uart_clocks(uart_clks);
+ 
+diff --git a/drivers/input/touchscreen/cyttsp4_core.c b/drivers/input/touchscreen/cyttsp4_core.c
+index 9a10170b..3f95e2cc 100644
+--- a/drivers/input/touchscreen/cyttsp4_core.c
++++ b/drivers/input/touchscreen/cyttsp4_core.c
+@@ -190,6 +190,26 @@ static int cyttsp4_si_data_offsets(struct cyttsp4 *cd)
+ 			si->si_data.ddata_ofsl);
+ 	si->si_ofs.mdata_ofs = merge_bytes(si->si_data.mdata_ofsh,
+ 			si->si_data.mdata_ofsl);
++
++	if (si->si_ofs.cydata_ofs < sizeof(si->si_data) ||
++	    si->si_ofs.test_ofs <= si->si_ofs.cydata_ofs ||
++	    si->si_ofs.pcfg_ofs <= si->si_ofs.test_ofs ||
++	    si->si_ofs.opcfg_ofs <= si->si_ofs.pcfg_ofs ||
++	    si->si_ofs.ddata_ofs <= si->si_ofs.opcfg_ofs ||
++	    si->si_ofs.mdata_ofs <= si->si_ofs.ddata_ofs ||
++	    si->si_ofs.map_sz <= si->si_ofs.mdata_ofs ||
++	    si->si_ofs.map_sz > 4096 ||
++	    (si->si_ofs.test_ofs - si->si_ofs.cydata_ofs) < sizeof(struct cyttsp4_cydata) ||
++	    (si->si_ofs.pcfg_ofs - si->si_ofs.test_ofs) < sizeof(struct cyttsp4_test) ||
++	    (si->si_ofs.opcfg_ofs - si->si_ofs.pcfg_ofs) < sizeof(struct cyttsp4_pcfg) ||
++	    (si->si_ofs.ddata_ofs - si->si_ofs.opcfg_ofs) < sizeof(struct cyttsp4_opcfg)) {
++		dev_err(cd->dev, "%s: invalid sysinfo offsets (map=%zu cy=%zu test=%zu pcfg=%zu opcfg=%zu dd=%zu md=%zu)\n",
++			__func__, si->si_ofs.map_sz, si->si_ofs.cydata_ofs,
++			si->si_ofs.test_ofs, si->si_ofs.pcfg_ofs,
++			si->si_ofs.opcfg_ofs, si->si_ofs.ddata_ofs,
++			si->si_ofs.mdata_ofs);
++		return -EINVAL;
++	}
+ 	return rc;
+ }
+ 
+@@ -206,7 +226,7 @@ static int cyttsp4_si_get_cydata(struct cyttsp4 *cd)
+ 			si->si_ofs.cydata_size);
+ 
+ 	p = krealloc(si->si_ptrs.cydata, si->si_ofs.cydata_size, GFP_KERNEL);
+-	if (p == NULL) {
++	if (ZERO_OR_NULL_PTR(p)) {
+ 		dev_err(cd->dev, "%s: fail alloc cydata memory\n", __func__);
+ 		return -ENOMEM;
+ 	}
+@@ -273,7 +293,7 @@ static int cyttsp4_si_get_test_data(struct cyttsp4 *cd)
+ 	si->si_ofs.test_size = si->si_ofs.pcfg_ofs - si->si_ofs.test_ofs;
+ 
+ 	p = krealloc(si->si_ptrs.test, si->si_ofs.test_size, GFP_KERNEL);
+-	if (p == NULL) {
++	if (ZERO_OR_NULL_PTR(p)) {
+ 		dev_err(cd->dev, "%s: fail alloc test memory\n", __func__);
+ 		return -ENOMEM;
+ 	}
+@@ -324,7 +344,7 @@ static int cyttsp4_si_get_pcfg_data(struct cyttsp4 *cd)
+ 	si->si_ofs.pcfg_size = si->si_ofs.opcfg_ofs - si->si_ofs.pcfg_ofs;
+ 
+ 	p = krealloc(si->si_ptrs.pcfg, si->si_ofs.pcfg_size, GFP_KERNEL);
+-	if (p == NULL) {
++	if (ZERO_OR_NULL_PTR(p)) {
+ 		rc = -ENOMEM;
+ 		dev_err(cd->dev, "%s: fail alloc pcfg memory r=%d\n",
+ 			__func__, rc);
+@@ -370,7 +390,7 @@ static int cyttsp4_si_get_opcfg_data(struct cyttsp4 *cd)
+ 	si->si_ofs.opcfg_size = si->si_ofs.ddata_ofs - si->si_ofs.opcfg_ofs;
+ 
+ 	p = krealloc(si->si_ptrs.opcfg, si->si_ofs.opcfg_size, GFP_KERNEL);
+-	if (p == NULL) {
++	if (ZERO_OR_NULL_PTR(p)) {
+ 		dev_err(cd->dev, "%s: fail alloc opcfg memory\n", __func__);
+ 		rc = -ENOMEM;
+ 		goto cyttsp4_si_get_opcfg_data_exit;
+@@ -460,7 +480,7 @@ static int cyttsp4_si_get_ddata(struct cyttsp4 *cd)
+ 	si->si_ofs.ddata_size = si->si_ofs.mdata_ofs - si->si_ofs.ddata_ofs;
+ 
+ 	p = krealloc(si->si_ptrs.ddata, si->si_ofs.ddata_size, GFP_KERNEL);
+-	if (p == NULL) {
++	if (ZERO_OR_NULL_PTR(p)) {
+ 		dev_err(cd->dev, "%s: fail alloc ddata memory\n", __func__);
+ 		return -ENOMEM;
+ 	}
+@@ -487,7 +507,7 @@ static int cyttsp4_si_get_mdata(struct cyttsp4 *cd)
+ 	si->si_ofs.mdata_size = si->si_ofs.map_sz - si->si_ofs.mdata_ofs;
+ 
+ 	p = krealloc(si->si_ptrs.mdata, si->si_ofs.mdata_size, GFP_KERNEL);
+-	if (p == NULL) {
++	if (ZERO_OR_NULL_PTR(p)) {
+ 		dev_err(cd->dev, "%s: fail alloc mdata memory\n", __func__);
+ 		return -ENOMEM;
+ 	}
+@@ -520,7 +540,7 @@ static int cyttsp4_si_get_btn_data(struct cyttsp4 *cd)
+ 
+ 		p = krealloc(si->btn, si->si_ofs.btn_keys_size,
+ 				GFP_KERNEL|__GFP_ZERO);
+-		if (p == NULL) {
++		if (ZERO_OR_NULL_PTR(p)) {
+ 			dev_err(cd->dev, "%s: %s\n", __func__,
+ 				"fail alloc btn_keys memory");
+ 			return -ENOMEM;
+@@ -563,22 +583,28 @@ static int cyttsp4_si_get_op_data_ptrs(struct cyttsp4 *cd)
+ 	struct cyttsp4_sysinfo *si = &cd->sysinfo;
+ 	void *p;
+ 
++	if (!si->si_ofs.mode_size || !si->si_ofs.data_size ||
++	    si->si_ofs.mode_size > 255 || si->si_ofs.data_size > 255)
++		return -EINVAL;
++
+ 	p = krealloc(si->xy_mode, si->si_ofs.mode_size, GFP_KERNEL|__GFP_ZERO);
+-	if (p == NULL)
++	if (ZERO_OR_NULL_PTR(p))
+ 		return -ENOMEM;
+ 	si->xy_mode = p;
+ 
+ 	p = krealloc(si->xy_data, si->si_ofs.data_size, GFP_KERNEL|__GFP_ZERO);
+-	if (p == NULL)
++	if (ZERO_OR_NULL_PTR(p))
+ 		return -ENOMEM;
+ 	si->xy_data = p;
+ 
+-	p = krealloc(si->btn_rec_data,
+-			si->si_ofs.btn_rec_size * si->si_ofs.num_btns,
+-			GFP_KERNEL|__GFP_ZERO);
+-	if (p == NULL)
+-		return -ENOMEM;
+-	si->btn_rec_data = p;
++	if (si->si_ofs.num_btns && si->si_ofs.btn_rec_size) {
++		p = krealloc(si->btn_rec_data,
++				si->si_ofs.btn_rec_size * si->si_ofs.num_btns,
++				GFP_KERNEL|__GFP_ZERO);
++		if (ZERO_OR_NULL_PTR(p))
++			return -ENOMEM;
++		si->btn_rec_data = p;
++	}
+ 
+ 	return 0;
+ }
+@@ -1446,6 +1472,8 @@ static void cyttsp4_watchdog_work(struct work_struct *work)
+ 	int retval;
+ 
+ 	mutex_lock(&cd->system_lock);
++	if (cd->sleep_state != SS_SLEEP_OFF || cd->startup_state != STARTUP_NONE)
++		goto cyttsp4_timer_watchdog_exit_error;
+ 	retval = cyttsp4_load_status_regs(cd);
+ 	if (retval < 0) {
+ 		dev_err(cd->dev,
+diff --git a/drivers/input/touchscreen/cyttsp4_core.h b/drivers/input/touchscreen/cyttsp4_core.h
+index 8e0d4d49..f9e3ced2 100644
+--- a/drivers/input/touchscreen/cyttsp4_core.h
++++ b/drivers/input/touchscreen/cyttsp4_core.h
+@@ -1,3 +1,4 @@
++#include <linux/slab.h>
+ /*
+  * cyttsp4_core.h
+  * Cypress TrueTouch(TM) Standard Product V4 Core driver module.
+@@ -451,12 +452,16 @@ enum cyttsp4_event_id {
+ static inline int cyttsp4_adap_read(struct cyttsp4 *ts, u16 addr, int size,
+ 		void *buf)
+ {
++	if (ZERO_OR_NULL_PTR(buf) || size <= 0 || size > 255)
++		return -EINVAL;
+ 	return ts->bus_ops->read(ts->dev, ts->xfer_buf, addr, size, buf);
+ }
+ 
+ static inline int cyttsp4_adap_write(struct cyttsp4 *ts, u16 addr, int size,
+ 		const void *buf)
+ {
++	if (ZERO_OR_NULL_PTR(buf) || size <= 0 || size > 255)
++		return -EINVAL;
+ 	return ts->bus_ops->write(ts->dev, ts->xfer_buf, addr, size, buf);
+ }
+ 
+diff --git a/drivers/mfd/max77696-duet-cells.c b/drivers/mfd/max77696-duet-cells.c
+index f0382794..4d83f2a9 100644
+--- a/drivers/mfd/max77696-duet-cells.c
++++ b/drivers/mfd/max77696-duet-cells.c
+@@ -90,6 +90,37 @@ static struct platform_driver onkey_driver = {
+ #define CHG_INT_OK	0x0a
+ #define CHGINA_OK	BIT(6)
+ #define CHG_DTLS_01	0x0c
++#define CHG_CNFG_00	0x0f
++#define CHG_CNFG_02	0x11
++#define CHG_CNFG_06	0x15
++#define CHG_CNFG_09	0x18
++
++static struct regmap *g_duet_chg_map;
++
++void duet_max77696_ensure_charging(void)
++{
++	if (!g_duet_chg_map)
++		return;
++	/* Unlock protected charger config registers (CHGPROT = 3 << 2) */
++	regmap_write(g_duet_chg_map, CHG_CNFG_06, 0x0c);
++	/* MODE=5 (Charger + Buck ON), WDTEN=0 */
++	regmap_write(g_duet_chg_map, CHG_CNFG_00, 0x05);
++	/* Factory WARIO_NORMAL_FCC = 466mA (0x0e * 33.3mA) */
++	regmap_write(g_duet_chg_map, CHG_CNFG_02, 0x0e);
++	/* Factory MAX77696_CHARGER_A_ICL_ILIM_0P5A = 0x99 (500mA CHGINA limit) */
++	regmap_write(g_duet_chg_map, CHG_CNFG_09, 0x99);
++	/* Re-lock protected charger config registers */
++	regmap_write(g_duet_chg_map, CHG_CNFG_06, 0x00);
++}
++EXPORT_SYMBOL_GPL(duet_max77696_ensure_charging);
++
++#if IS_ENABLED(CONFIG_POWER_SODA_DUET)
++extern bool duet_soda_is_docked(void);
++extern bool duet_soda_usb_connected(void);
++#else
++static inline bool duet_soda_is_docked(void) { return false; }
++static inline bool duet_soda_usb_connected(void) { return false; }
++#endif
+ 
+ static enum power_supply_property charger_props[] = {
+ 	POWER_SUPPLY_PROP_ONLINE,
+@@ -101,19 +132,30 @@ static int charger_get(struct power_supply *psy, enum power_supply_property psp,
+ {
+ 	struct regmap *map = power_supply_get_drvdata(psy);
+ 	unsigned int ok, dtls;
++	bool ext_online;
+ 	int ret = regmap_read(map, CHG_INT_OK, &ok);
+ 
+ 	if (!ret)
+ 		ret = regmap_read(map, CHG_DTLS_01, &dtls);
+ 	if (ret)
+ 		return ret;
++	/*
++	 * With the battery cover attached and no USB cable plugged in, the
++	 * cover feeds CHGINA to keep the main cell topped up while the
++	 * combined device is discharging. Only report online/charging when
++	 * external USB power is actually present.
++	 */
++	ext_online = !!(ok & CHGINA_OK);
++	if (duet_soda_is_docked() && !duet_soda_usb_connected())
++		ext_online = false;
++
+ 	switch (psp) {
+ 	case POWER_SUPPLY_PROP_ONLINE:
+-		val->intval = !!(ok & CHGINA_OK);
++		val->intval = ext_online ? 1 : 0;
+ 		break;
+ 	case POWER_SUPPLY_PROP_STATUS:
+ 		/* CHG_DTLS: 0 dead battery, 1 fast CC, 2 fast CV, 3 top-off, 4 done. */
+-		if (!(ok & CHGINA_OK))
++		if (!ext_online)
+ 			val->intval = POWER_SUPPLY_STATUS_DISCHARGING;
+ 		else if ((dtls & 0xf) <= 3)
+ 			val->intval = POWER_SUPPLY_STATUS_CHARGING;
+@@ -146,6 +188,9 @@ static int charger_probe(struct platform_device *pdev)
+ 	cfg.drv_data = dev_get_regmap(pdev->dev.parent, NULL);
+ 	if (!cfg.drv_data)
+ 		return -ENODEV;
++	g_duet_chg_map = cfg.drv_data;
++	duet_max77696_ensure_charging();
++	dev_info(&pdev->dev, "max77696 charger configured: ILIM=500mA, FCC=466mA\n");
+ 	cfg.supplied_to = charger_supplied_to;
+ 	cfg.num_supplicants = ARRAY_SIZE(charger_supplied_to);
+ 	psy = devm_power_supply_register(&pdev->dev, &charger_desc, &cfg);
+diff --git a/drivers/mmc/core/host.c b/drivers/mmc/core/host.c
+index dccc0e5b..ec151da2 100644
+--- a/drivers/mmc/core/host.c
++++ b/drivers/mmc/core/host.c
+@@ -178,6 +178,7 @@ static void mmc_retune_timer(unsigned long data)
+ int mmc_of_parse(struct mmc_host *host)
+ {
+ 	struct device *dev = host->parent;
++	struct device_node *np = dev->of_node;
+ 	u32 bus_width;
+ 	int ret;
+ 	bool cd_cap_invert, cd_gpio_invert = false;
+diff --git a/drivers/net/phy/phy_device.c b/drivers/net/phy/phy_device.c
+index 90dbf1b2..10177f56 100644
+--- a/drivers/net/phy/phy_device.c
++++ b/drivers/net/phy/phy_device.c
+@@ -254,7 +254,7 @@ static int phy_needs_fixup(struct phy_device *phydev, struct phy_fixup *fixup)
+ }
+ 
+ /* Runs any matching fixups for this phydev */
+-static int phy_scan_fixups(struct phy_device *phydev)
++int phy_scan_fixups(struct phy_device *phydev)
+ {
+ 	struct phy_fixup *fixup;
+ 
+diff --git a/drivers/power/supply/Kconfig b/drivers/power/supply/Kconfig
+index e9d8d8bb..b10b3504 100644
+--- a/drivers/power/supply/Kconfig
++++ b/drivers/power/supply/Kconfig
+@@ -536,3 +536,10 @@ config RN5T618_POWER
+ 	  this BSP predates the upstream RN5T618 regmap-IRQ support.
+ 
+ endif # POWER_SUPPLY
++
++config POWER_SODA_DUET
++	bool "Kindle Oasis battery cover (soda) support"
++	depends on I2C && I2C_ALGOBIT && POWER_SUPPLY
++	default y
++	help
++	  Support for the Kindle Oasis 1 detachable battery cover.
+diff --git a/drivers/power/supply/Makefile b/drivers/power/supply/Makefile
+index 6bb25f67..ca32e693 100644
+--- a/drivers/power/supply/Makefile
++++ b/drivers/power/supply/Makefile
+@@ -75,3 +75,4 @@ obj-$(CONFIG_CHARGER_TPS65217)	+= tps65217_charger.o
+ obj-$(CONFIG_AXP288_FUEL_GAUGE) += axp288_fuel_gauge.o
+ obj-$(CONFIG_AXP288_CHARGER)	+= axp288_charger.o
+ obj-$(CONFIG_RN5T618_POWER)	+= rn5t618_power.o
++obj-$(CONFIG_POWER_SODA_DUET) += soda-duet.o
+diff --git a/drivers/power/supply/soda-duet.c b/drivers/power/supply/soda-duet.c
+new file mode 100644
+index 00000000..e1b1298c
+--- /dev/null
++++ b/drivers/power/supply/soda-duet.c
+@@ -0,0 +1,773 @@
++/*
++ * Kindle Oasis (Lab126 duet) battery cover ("soda") driver for Linux 4.9.
++ *
++ * The cover connects over pogo pins using a bit-banged I2C bus whose SDA line
++ * (EPDC_PWRCTRL1, GPIO2_8) is shared with the dock/undock interrupt and a
++ * dedicated pull-up line (EPDC_PWRWAKEUP, GPIO2_14). Inside the cover are:
++ *   - TI SN27741 fuel gauge at 7-bit I2C address 0x55
++ *   - SMB1358 charger at 7-bit I2C address 0x1b
++ *
++ * External USB power presence is sensed on CHG_DET_L (SD1_CLK, GPIO5_15,
++ * active low). When the cover is attached without external USB power, the
++ * cover charges the main cell, so the PMIC's CHGINA reads present even though
++ * the combined system is discharging. We export duet_soda_is_docked() and
++ * duet_soda_usb_connected() so max77696-charger reports ONLINE=0 unless real
++ * USB power is connected, and expose /sys/class/power_supply/soda_fg plus
++ * soda_dock_sts / soda_usb_charger_conn for Android's health HAL.
++ *
++ * Licensed under the GPL-2.
++ */
++#include <linux/atomic.h>
++#include <linux/delay.h>
++#include <linux/gpio.h>
++#include <linux/i2c.h>
++#include <linux/i2c-algo-bit.h>
++#include <linux/interrupt.h>
++#include <linux/io.h>
++#include <linux/irq.h>
++#include <linux/module.h>
++#include <linux/mutex.h>
++#include <linux/of.h>
++#include <linux/of_gpio.h>
++#include <linux/platform_device.h>
++#include <linux/power_supply.h>
++#include <linux/workqueue.h>
++
++#define SODA_CHG_ADDR		0x1b
++#define SODA_FG_ADDR		0x55
++
++/* SN27741 fuel gauge registers (little-endian 16-bit) */
++#define FG_REG_TEMP		0x06	/* 0.1 K */
++#define FG_REG_VOLT		0x08	/* mV */
++#define FG_REG_NAC		0x0c	/* Nominal available capacity (mAh) */
++#define FG_REG_FCC		0x12	/* Full charge capacity (mAh) */
++#define FG_REG_AVGCURRENT	0x14	/* signed mA */
++#define FG_REG_CYCCNT		0x2a	/* cycles */
++#define FG_REG_SOC		0x2c	/* % (0..100) */
++
++/* SMB1358 charger registers */
++#define CHG_REG_CFG_17		0x17
++#define CHG_REG_CFG_1C		0x1c
++#define CHG_REG_CFG_1E		0x1e
++#define CHG_REG_CMD_40		0x40
++#define CHG_REG_CMD_42		0x42
++#define CHG_REG_CMD_4A		0x4a
++#define CHG_CMD_40_VOLATILE	BIT(6)
++#define CHG_CMD_42_ENABLE	BIT(1)
++#define CHG_CMD_4A_DONE		BIT(5)
++
++/* Safe cover charging temperature range (deg C) */
++#define SODA_TEMP_MIN_C		0
++#define SODA_TEMP_MAX_C		60
++#define SODA_FULL_SOC		95
++
++/* i.MX6SL IOMUXC pad control offsets for EPDC_PWRCTRL1 (SDA) and EPDC_PWRWAKEUP (PU) */
++#define IMX6SL_IOMUXC_BASE	0x020e0000
++#define IMX6SL_IOMUXC_SIZE	0x1000
++#define PAD_OFF_SDA		0x3ec
++#define PAD_OFF_PU		0x3d8
++
++#define SODA_POLL_MS		15000
++#define SODA_DOCK_DEB_MS	100
++
++struct duet_soda {
++	struct device *dev;
++	void __iomem *iomuxc;
++	struct mutex lock;
++
++	int scl_gpio;
++	int sda_gpio;
++	int sda_pu_gpio;
++	int boost_gpio;
++	int ext_chg_gpio;
++	int vbus_en_gpio;
++	int otg_sw_gpio;
++
++	int dock_irq;
++	int ext_chg_irq;
++	bool dock_irq_active;
++	bool sda_data_mode;
++	bool vbus_on;
++	bool boost_on;
++
++	struct i2c_adapter adap;
++	struct i2c_algo_bit_data bit_data;
++
++	struct power_supply *fg_psy;
++	struct power_supply *chg_psy;
++
++	struct delayed_work poll_work;
++	struct delayed_work vbus_work;
++
++	bool fg_valid;
++	int volt_mv;
++	int curr_ma;
++	int temp_c;
++	int soc;
++	int nac_mah;
++	int fcc_mah;
++	int cycles;
++};
++
++static atomic_t g_soda_docked = ATOMIC_INIT(0);
++static atomic_t g_soda_usb_conn = ATOMIC_INIT(0);
++
++bool duet_soda_is_docked(void)
++{
++	return atomic_read(&g_soda_docked) != 0;
++}
++EXPORT_SYMBOL_GPL(duet_soda_is_docked);
++
++bool duet_soda_usb_connected(void)
++{
++	return atomic_read(&g_soda_usb_conn) != 0;
++}
++EXPORT_SYMBOL_GPL(duet_soda_usb_connected);
++
++/* Stock open-drain helper: 1 drives high, 0 floats as input. */
++static void soda_gpio_od(int gpio, bool high)
++{
++	if (!gpio_is_valid(gpio))
++		return;
++	if (high)
++		gpio_direction_output(gpio, 1);
++	else
++		gpio_direction_input(gpio);
++}
++
++static bool soda_dock_pin_low(struct duet_soda *s)
++{
++	return !gpio_get_value(s->sda_gpio);
++}
++
++static bool soda_usb_pin_low(struct duet_soda *s)
++{
++	return !gpio_get_value(s->ext_chg_gpio);
++}
++
++static void soda_setsda(void *data, int state)
++{
++	struct duet_soda *s = data;
++
++	gpio_direction_output(s->sda_gpio, state ? 1 : 0);
++}
++
++static void soda_setscl(void *data, int state)
++{
++	struct duet_soda *s = data;
++
++	gpio_direction_output(s->scl_gpio, state ? 1 : 0);
++}
++
++static int soda_getsda(void *data)
++{
++	struct duet_soda *s = data;
++
++	gpio_direction_input(s->sda_gpio);
++	return gpio_get_value(s->sda_gpio);
++}
++
++static int soda_getscl(void *data)
++{
++	struct duet_soda *s = data;
++
++	gpio_direction_input(s->scl_gpio);
++	return gpio_get_value(s->scl_gpio);
++}
++
++static int soda_i2c_read(struct duet_soda *s, u8 addr, u8 reg, u8 *buf, u16 len)
++{
++	struct i2c_msg msgs[2] = {
++		{ .addr = addr, .flags = 0, .len = 1, .buf = &reg },
++		{ .addr = addr, .flags = I2C_M_RD, .len = len, .buf = buf },
++	};
++	int ret = i2c_transfer(&s->adap, msgs, 2);
++
++	return ret == 2 ? 0 : (ret < 0 ? ret : -EIO);
++}
++
++static int soda_i2c_write_byte(struct duet_soda *s, u8 addr, u8 reg, u8 val)
++{
++	u8 buf[2] = { reg, val };
++	struct i2c_msg msg = { .addr = addr, .flags = 0, .len = 2, .buf = buf };
++	int ret = i2c_transfer(&s->adap, &msg, 1);
++
++	return ret == 1 ? 0 : (ret < 0 ? ret : -EIO);
++}
++
++static int soda_fg_read_u16(struct duet_soda *s, u8 reg, u16 *out)
++{
++	u8 buf[2];
++	int ret = soda_i2c_read(s, SODA_FG_ADDR, reg, buf, 2);
++
++	if (ret)
++		return ret;
++	*out = buf[0] | ((u16)buf[1] << 8);
++	return 0;
++}
++
++static void soda_config_sda_pad(struct duet_soda *s, bool data_mode)
++{
++	if (data_mode) {
++		writel(0x00400048, s->iomuxc + PAD_OFF_SDA);
++		writel(0x00400848, s->iomuxc + PAD_OFF_PU);
++		gpio_direction_output(s->sda_pu_gpio, 1);
++		usleep_range(1000, 1500);
++		gpio_direction_output(s->sda_gpio, 1);
++		usleep_range(1000, 1500);
++	} else {
++		writel(0x00400848, s->iomuxc + PAD_OFF_SDA);
++		writel(0x0041b040, s->iomuxc + PAD_OFF_PU);
++		gpio_direction_input(s->sda_pu_gpio);
++		usleep_range(1000, 1500);
++		gpio_direction_input(s->sda_gpio);
++		usleep_range(1000, 1500);
++	}
++}
++
++static irqreturn_t soda_dock_irq_fn(int irq, void *data);
++
++static void soda_enter_data_mode(struct duet_soda *s)
++{
++	if (s->sda_data_mode)
++		return;
++	if (s->dock_irq_active) {
++		disable_irq(s->dock_irq);
++		s->dock_irq_active = false;
++	}
++	soda_config_sda_pad(s, true);
++	s->sda_data_mode = true;
++}
++
++static void soda_enter_intr_mode(struct duet_soda *s)
++{
++	bool docked;
++
++	if (!s->sda_data_mode && s->dock_irq_active)
++		return;
++	soda_config_sda_pad(s, false);
++	s->sda_data_mode = false;
++	docked = soda_dock_pin_low(s);
++	irq_set_irq_type(s->dock_irq, docked ? IRQF_TRIGGER_HIGH : IRQF_TRIGGER_LOW);
++	if (!s->dock_irq_active) {
++		enable_irq(s->dock_irq);
++		s->dock_irq_active = true;
++	}
++}
++
++static void soda_set_vbus(struct duet_soda *s, bool enable)
++{
++	if (s->vbus_on == enable)
++		return;
++	soda_gpio_od(s->vbus_en_gpio, enable);
++	s->vbus_on = enable;
++	if (s->chg_psy)
++		power_supply_changed(s->chg_psy);
++}
++
++extern void duet_max77696_ensure_charging(void);
++
++static int soda_read_main_soc(void)
++{
++	struct power_supply *main_psy;
++	union power_supply_propval val;
++	int soc = -1;
++
++	main_psy = power_supply_get_by_name("max170xx_battery");
++	if (!main_psy)
++		return -1;
++	if (power_supply_get_property(main_psy, POWER_SUPPLY_PROP_CAPACITY, &val) == 0)
++		soc = val.intval;
++	power_supply_put(main_psy);
++	return soc;
++}
++
++static void soda_set_boost(struct duet_soda *s, bool enable)
++{
++	if (!gpio_is_valid(s->boost_gpio))
++		return;
++	if (s->boost_on == enable)
++		return;
++	/* Stock Amazon polarity: INPUT (Hi-Z) = boost ON, OUTPUT HIGH = boost OFF */
++	if (enable)
++		gpio_direction_input(s->boost_gpio);
++	else
++		gpio_direction_output(s->boost_gpio, 1);
++	s->boost_on = enable;
++	dev_info(s->dev, "cover->internal boost %s (cover=%d%%)\n",
++		 enable ? "ON" : "OFF", s->soc);
++}
++
++static void soda_update_charger_hw(struct duet_soda *s)
++{
++	bool docked = atomic_read(&g_soda_docked) != 0;
++	bool usb = atomic_read(&g_soda_usb_conn) != 0;
++	bool temp_ok = s->fg_valid &&
++		       s->temp_c >= SODA_TEMP_MIN_C &&
++		       s->temp_c <= SODA_TEMP_MAX_C;
++	bool want_chg = docked && usb && temp_ok;
++	bool want_boost = false;
++	int main_soc;
++	u8 val;
++
++	if (docked && !usb && temp_ok) {
++		main_soc = soda_read_main_soc();
++		if (main_soc < 0)
++			want_boost = (s->soc > 5);
++		else if (s->boost_on)
++			want_boost = (main_soc < 95 && s->soc > 3);
++		else
++			want_boost = (main_soc < 85 && s->soc > 5);
++	}
++
++	soda_set_boost(s, want_boost);
++	soda_set_vbus(s, want_chg);
++	if (want_chg || want_boost || usb)
++		duet_max77696_ensure_charging();
++	if (!docked)
++		return;
++	if (soda_i2c_read(s, SODA_CHG_ADDR, CHG_REG_CMD_40, &val, 1) == 0) {
++		val |= CHG_CMD_40_VOLATILE;
++		soda_i2c_write_byte(s, SODA_CHG_ADDR, CHG_REG_CMD_40, val);
++	}
++	if (soda_i2c_read(s, SODA_CHG_ADDR, CHG_REG_CMD_42, &val, 1) == 0) {
++		if (want_chg)
++			val |= CHG_CMD_42_ENABLE;
++		else
++			val &= ~CHG_CMD_42_ENABLE;
++		soda_i2c_write_byte(s, SODA_CHG_ADDR, CHG_REG_CMD_42, val);
++	}
++}
++
++static void soda_clear_fg(struct duet_soda *s)
++{
++	s->fg_valid = false;
++	s->volt_mv = -1;
++	s->curr_ma = 0;
++	s->temp_c = 25;
++	s->soc = -1;
++	s->nac_mah = -1;
++	s->fcc_mah = -1;
++	s->cycles = -1;
++}
++
++static bool soda_poll_fg_locked(struct duet_soda *s)
++{
++	u16 volt, temp, soc, nac, fcc, curr, cyc;
++
++	if (soda_fg_read_u16(s, FG_REG_VOLT, &volt) ||
++	    soda_fg_read_u16(s, FG_REG_SOC, &soc) ||
++	    soda_fg_read_u16(s, FG_REG_NAC, &nac) ||
++	    soda_fg_read_u16(s, FG_REG_FCC, &fcc)) {
++		return false;
++	}
++	if (fcc == 0 || soc > 100 || volt < 2000 || volt > 5000)
++		return false;
++
++	s->volt_mv = volt;
++	s->soc = soc;
++	s->nac_mah = nac;
++	s->fcc_mah = fcc;
++	if (soda_fg_read_u16(s, FG_REG_AVGCURRENT, &curr) == 0)
++		s->curr_ma = (s16)curr;
++	if (soda_fg_read_u16(s, FG_REG_TEMP, &temp) == 0)
++		s->temp_c = ((int)temp / 10) - 273;
++	if (soda_fg_read_u16(s, FG_REG_CYCCNT, &cyc) == 0)
++		s->cycles = cyc;
++	s->fg_valid = true;
++	return true;
++}
++
++static void soda_poll_work_fn(struct work_struct *work)
++{
++	struct duet_soda *s = container_of(work, struct duet_soda, poll_work.work);
++	bool ok;
++
++	mutex_lock(&s->lock);
++	if (!atomic_read(&g_soda_docked)) {
++		soda_set_vbus(s, false);
++		soda_clear_fg(s);
++		soda_enter_intr_mode(s);
++		mutex_unlock(&s->lock);
++		return;
++	}
++
++	soda_enter_data_mode(s);
++	ok = soda_poll_fg_locked(s);
++	if (!ok) {
++		/* Re-check if cover was removed while polling. */
++		soda_enter_intr_mode(s);
++		if (!soda_dock_pin_low(s)) {
++			atomic_set(&g_soda_docked, 0);
++			soda_set_vbus(s, false);
++			soda_clear_fg(s);
++			dev_info(s->dev, "cover undocked (poll)\n");
++		}
++	} else {
++		soda_update_charger_hw(s);
++		soda_enter_intr_mode(s);
++	}
++	mutex_unlock(&s->lock);
++
++	if (s->fg_psy)
++		power_supply_changed(s->fg_psy);
++	if (atomic_read(&g_soda_docked))
++		schedule_delayed_work(&s->poll_work, msecs_to_jiffies(SODA_POLL_MS));
++}
++
++static void soda_vbus_work_fn(struct work_struct *work)
++{
++	struct duet_soda *s = container_of(work, struct duet_soda, vbus_work.work);
++
++	mutex_lock(&s->lock);
++	if (atomic_read(&g_soda_docked)) {
++		soda_enter_data_mode(s);
++		if (!s->fg_valid)
++			soda_poll_fg_locked(s);
++		soda_update_charger_hw(s);
++		soda_enter_intr_mode(s);
++	} else {
++		soda_set_vbus(s, false);
++	}
++	mutex_unlock(&s->lock);
++
++	if (s->chg_psy)
++		power_supply_changed(s->chg_psy);
++	if (s->fg_psy)
++		power_supply_changed(s->fg_psy);
++}
++
++static irqreturn_t soda_dock_irq_fn(int irq, void *data)
++{
++	struct duet_soda *s = data;
++	bool docked;
++
++	msleep(SODA_DOCK_DEB_MS);
++	mutex_lock(&s->lock);
++	if (s->sda_data_mode) {
++		mutex_unlock(&s->lock);
++		return IRQ_HANDLED;
++	}
++	docked = soda_dock_pin_low(s);
++	if (docked != (atomic_read(&g_soda_docked) != 0)) {
++		atomic_set(&g_soda_docked, docked ? 1 : 0);
++		irq_set_irq_type(s->dock_irq, docked ? IRQF_TRIGGER_HIGH : IRQF_TRIGGER_LOW);
++		dev_info(s->dev, "cover %s\n", docked ? "docked" : "undocked");
++		if (!docked) {
++			soda_set_vbus(s, false);
++			soda_clear_fg(s);
++		}
++	}
++	mutex_unlock(&s->lock);
++
++	if (docked)
++		mod_delayed_work(system_wq, &s->poll_work, msecs_to_jiffies(100));
++	else if (s->fg_psy)
++		power_supply_changed(s->fg_psy);
++	mod_delayed_work(system_wq, &s->vbus_work, msecs_to_jiffies(200));
++	return IRQ_HANDLED;
++}
++
++static irqreturn_t soda_usb_irq_fn(int irq, void *data)
++{
++	struct duet_soda *s = data;
++	bool conn;
++
++	msleep(SODA_DOCK_DEB_MS);
++	conn = soda_usb_pin_low(s);
++	if (conn != (atomic_read(&g_soda_usb_conn) != 0)) {
++		atomic_set(&g_soda_usb_conn, conn ? 1 : 0);
++		dev_info(s->dev, "external USB %s\n", conn ? "connected" : "disconnected");
++		mod_delayed_work(system_wq, &s->vbus_work, msecs_to_jiffies(200));
++	}
++	return IRQ_HANDLED;
++}
++
++static enum power_supply_property soda_fg_props[] = {
++	POWER_SUPPLY_PROP_PRESENT,
++	POWER_SUPPLY_PROP_STATUS,
++	POWER_SUPPLY_PROP_CAPACITY,
++	POWER_SUPPLY_PROP_CHARGE_NOW,
++	POWER_SUPPLY_PROP_CHARGE_FULL,
++	POWER_SUPPLY_PROP_VOLTAGE_NOW,
++	POWER_SUPPLY_PROP_CURRENT_AVG,
++	POWER_SUPPLY_PROP_TEMP,
++	POWER_SUPPLY_PROP_CYCLE_COUNT,
++};
++
++static int soda_fg_get_prop(struct power_supply *psy,
++			    enum power_supply_property psp,
++			    union power_supply_propval *val)
++{
++	struct duet_soda *s = power_supply_get_drvdata(psy);
++	bool docked = atomic_read(&g_soda_docked) != 0;
++
++	if (psp == POWER_SUPPLY_PROP_PRESENT) {
++		val->intval = docked && s->fg_valid ? 1 : 0;
++		return 0;
++	}
++	if (!docked || !s->fg_valid) {
++		switch (psp) {
++		case POWER_SUPPLY_PROP_CAPACITY:
++		case POWER_SUPPLY_PROP_CHARGE_NOW:
++		case POWER_SUPPLY_PROP_CHARGE_FULL:
++		case POWER_SUPPLY_PROP_CYCLE_COUNT:
++			val->intval = -1;
++			return 0;
++		case POWER_SUPPLY_PROP_STATUS:
++			val->intval = POWER_SUPPLY_STATUS_UNKNOWN;
++			return 0;
++		default:
++			return -ENODEV;
++		}
++	}
++
++	switch (psp) {
++	case POWER_SUPPLY_PROP_CAPACITY:
++		val->intval = s->soc;
++		break;
++	case POWER_SUPPLY_PROP_CHARGE_NOW:
++		val->intval = s->nac_mah;	/* mAh, matches health HAL contract */
++		break;
++	case POWER_SUPPLY_PROP_CHARGE_FULL:
++		val->intval = s->fcc_mah;	/* mAh */
++		break;
++	case POWER_SUPPLY_PROP_VOLTAGE_NOW:
++		val->intval = s->volt_mv * 1000;
++		break;
++	case POWER_SUPPLY_PROP_CURRENT_AVG:
++		val->intval = s->curr_ma * 1000;
++		break;
++	case POWER_SUPPLY_PROP_TEMP:
++		val->intval = s->temp_c * 10;
++		break;
++	case POWER_SUPPLY_PROP_CYCLE_COUNT:
++		val->intval = s->cycles;
++		break;
++	case POWER_SUPPLY_PROP_STATUS:
++		if (s->soc >= SODA_FULL_SOC && atomic_read(&g_soda_usb_conn))
++			val->intval = POWER_SUPPLY_STATUS_FULL;
++		else if (atomic_read(&g_soda_usb_conn) && s->vbus_on)
++			val->intval = POWER_SUPPLY_STATUS_CHARGING;
++		else
++			val->intval = POWER_SUPPLY_STATUS_DISCHARGING;
++		break;
++	default:
++		return -EINVAL;
++	}
++	return 0;
++}
++
++static const struct power_supply_desc soda_fg_desc = {
++	.name = "soda_fg",
++	.type = POWER_SUPPLY_TYPE_UNKNOWN,
++	.properties = soda_fg_props,
++	.num_properties = ARRAY_SIZE(soda_fg_props),
++	.get_property = soda_fg_get_prop,
++};
++
++static enum power_supply_property soda_chg_props[] = {
++	POWER_SUPPLY_PROP_PRESENT,
++	POWER_SUPPLY_PROP_ONLINE,
++};
++
++static int soda_chg_get_prop(struct power_supply *psy,
++			     enum power_supply_property psp,
++			     union power_supply_propval *val)
++{
++	struct duet_soda *s = power_supply_get_drvdata(psy);
++
++	switch (psp) {
++	case POWER_SUPPLY_PROP_PRESENT:
++		val->intval = atomic_read(&g_soda_usb_conn);
++		break;
++	case POWER_SUPPLY_PROP_ONLINE:
++		val->intval = atomic_read(&g_soda_usb_conn) && s->vbus_on ? 1 : 0;
++		break;
++	default:
++		return -EINVAL;
++	}
++	return 0;
++}
++
++static const struct power_supply_desc soda_chg_desc = {
++	.name = "soda_chg",
++	.type = POWER_SUPPLY_TYPE_UNKNOWN,
++	.properties = soda_chg_props,
++	.num_properties = ARRAY_SIZE(soda_chg_props),
++	.get_property = soda_chg_get_prop,
++};
++
++static ssize_t soda_dock_sts_show(struct device *dev,
++				  struct device_attribute *attr, char *buf)
++{
++	return sprintf(buf, "%d\n", atomic_read(&g_soda_docked));
++}
++static DEVICE_ATTR_RO(soda_dock_sts);
++
++static ssize_t soda_usb_charger_conn_show(struct device *dev,
++					  struct device_attribute *attr, char *buf)
++{
++	return sprintf(buf, "%d\n", atomic_read(&g_soda_usb_conn));
++}
++static DEVICE_ATTR_RO(soda_usb_charger_conn);
++
++static struct attribute *soda_attrs[] = {
++	&dev_attr_soda_dock_sts.attr,
++	&dev_attr_soda_usb_charger_conn.attr,
++	NULL,
++};
++static const struct attribute_group soda_group = {
++	.attrs = soda_attrs,
++};
++
++static int duet_soda_probe(struct platform_device *pdev)
++{
++	struct device *dev = &pdev->dev;
++	struct device_node *np = dev->of_node;
++	struct duet_soda *s;
++	struct power_supply_config psy_cfg = {};
++	int ret;
++
++	s = devm_kzalloc(dev, sizeof(*s), GFP_KERNEL);
++	if (!s)
++		return -ENOMEM;
++	s->dev = dev;
++	mutex_init(&s->lock);
++	soda_clear_fg(s);
++	platform_set_drvdata(pdev, s);
++
++	s->scl_gpio = of_get_named_gpio(np, "scl-gpios", 0);
++	s->sda_gpio = of_get_named_gpio(np, "sda-gpios", 0);
++	s->sda_pu_gpio = of_get_named_gpio(np, "sda-pu-gpios", 0);
++	s->boost_gpio = of_get_named_gpio(np, "boost-gpios", 0);
++	s->ext_chg_gpio = of_get_named_gpio(np, "ext-chg-gpios", 0);
++	s->vbus_en_gpio = of_get_named_gpio(np, "vbus-en-gpios", 0);
++	s->otg_sw_gpio = of_get_named_gpio(np, "otg-sw-gpios", 0);
++
++	if (!gpio_is_valid(s->scl_gpio) || !gpio_is_valid(s->sda_gpio) ||
++	    !gpio_is_valid(s->sda_pu_gpio) || !gpio_is_valid(s->ext_chg_gpio) ||
++	    !gpio_is_valid(s->vbus_en_gpio)) {
++		dev_err(dev, "missing required soda GPIOs in DT\n");
++		return -EINVAL;
++	}
++
++	s->iomuxc = devm_ioremap(dev, IMX6SL_IOMUXC_BASE, IMX6SL_IOMUXC_SIZE);
++	if (!s->iomuxc)
++		return -ENOMEM;
++
++	ret = devm_gpio_request_one(dev, s->scl_gpio, GPIOF_OUT_INIT_HIGH, "soda_scl");
++	if (ret) return ret;
++	ret = devm_gpio_request_one(dev, s->sda_gpio, GPIOF_IN, "soda_sda");
++	if (ret) return ret;
++	ret = devm_gpio_request_one(dev, s->sda_pu_gpio, GPIOF_IN, "soda_sda_pu");
++	if (ret) return ret;
++	ret = devm_gpio_request_one(dev, s->ext_chg_gpio, GPIOF_IN, "soda_ext_chg");
++	if (ret) return ret;
++	ret = devm_gpio_request_one(dev, s->vbus_en_gpio, GPIOF_IN, "soda_vbus_en");
++	if (ret) return ret;
++	if (gpio_is_valid(s->boost_gpio)) {
++		devm_gpio_request_one(dev, s->boost_gpio, GPIOF_IN, "soda_boost");
++		s->boost_on = true;
++	}
++	if (gpio_is_valid(s->otg_sw_gpio))
++		devm_gpio_request_one(dev, s->otg_sw_gpio, GPIOF_IN, "soda_otg_sw");
++
++	s->bit_data.data = s;
++	s->bit_data.setsda = soda_setsda;
++	s->bit_data.setscl = soda_setscl;
++	s->bit_data.getsda = soda_getsda;
++	s->bit_data.getscl = soda_getscl;
++	s->bit_data.udelay = 10;
++	s->bit_data.timeout = msecs_to_jiffies(100);
++
++	s->adap.owner = THIS_MODULE;
++	s->adap.class = I2C_CLASS_HWMON;
++	s->adap.algo_data = &s->bit_data;
++	s->adap.dev.parent = dev;
++	strlcpy(s->adap.name, "duet-soda-i2c", sizeof(s->adap.name));
++	ret = i2c_bit_add_bus(&s->adap);
++	if (ret) {
++		dev_err(dev, "i2c_bit_add_bus failed: %d\n", ret);
++		return ret;
++	}
++
++	INIT_DELAYED_WORK(&s->poll_work, soda_poll_work_fn);
++	INIT_DELAYED_WORK(&s->vbus_work, soda_vbus_work_fn);
++
++	psy_cfg.drv_data = s;
++	s->fg_psy = devm_power_supply_register(dev, &soda_fg_desc, &psy_cfg);
++	if (IS_ERR(s->fg_psy)) {
++		i2c_del_adapter(&s->adap);
++		return PTR_ERR(s->fg_psy);
++	}
++	s->chg_psy = devm_power_supply_register(dev, &soda_chg_desc, &psy_cfg);
++	if (IS_ERR(s->chg_psy)) {
++		i2c_del_adapter(&s->adap);
++		return PTR_ERR(s->chg_psy);
++	}
++
++	s->ext_chg_irq = gpio_to_irq(s->ext_chg_gpio);
++	ret = devm_request_threaded_irq(dev, s->ext_chg_irq, NULL, soda_usb_irq_fn,
++					IRQF_TRIGGER_RISING | IRQF_TRIGGER_FALLING | IRQF_ONESHOT,
++					"soda_ext_chg", s);
++	if (ret)
++		dev_warn(dev, "ext_chg irq %d failed: %d\n", s->ext_chg_irq, ret);
++
++	/* Put SDA in dock-detect mode first to sample initial dock state. */
++	soda_config_sda_pad(s, false);
++	s->sda_data_mode = false;
++	atomic_set(&g_soda_usb_conn, soda_usb_pin_low(s) ? 1 : 0);
++	atomic_set(&g_soda_docked, soda_dock_pin_low(s) ? 1 : 0);
++
++	s->dock_irq = gpio_to_irq(s->sda_gpio);
++	ret = devm_request_threaded_irq(dev, s->dock_irq, NULL, soda_dock_irq_fn,
++					(atomic_read(&g_soda_docked) ? IRQF_TRIGGER_HIGH : IRQF_TRIGGER_LOW) |
++					IRQF_ONESHOT,
++					"soda_dock", s);
++	if (ret) {
++		dev_warn(dev, "dock irq %d failed: %d\n", s->dock_irq, ret);
++	} else {
++		s->dock_irq_active = true;
++	}
++
++	if (sysfs_create_group(&dev->kobj, &soda_group))
++		dev_warn(dev, "failed to create soda sysfs group\n");
++
++	dev_info(dev, "initialized (docked=%d usb=%d)\n",
++		 atomic_read(&g_soda_docked), atomic_read(&g_soda_usb_conn));
++	if (atomic_read(&g_soda_docked))
++		schedule_delayed_work(&s->poll_work, msecs_to_jiffies(250));
++	return 0;
++}
++
++static int duet_soda_remove(struct platform_device *pdev)
++{
++	struct duet_soda *s = platform_get_drvdata(pdev);
++
++	sysfs_remove_group(&pdev->dev.kobj, &soda_group);
++	cancel_delayed_work_sync(&s->poll_work);
++	cancel_delayed_work_sync(&s->vbus_work);
++	soda_set_vbus(s, false);
++	i2c_del_adapter(&s->adap);
++	return 0;
++}
++
++static const struct of_device_id duet_soda_of_match[] = {
++	{ .compatible = "amazon,duet-soda" },
++	{ }
++};
++MODULE_DEVICE_TABLE(of, duet_soda_of_match);
++
++static struct platform_driver duet_soda_driver = {
++	.driver = {
++		.name = "soda",
++		.of_match_table = duet_soda_of_match,
++	},
++	.probe = duet_soda_probe,
++	.remove = duet_soda_remove,
++};
++module_platform_driver(duet_soda_driver);
++
++MODULE_LICENSE("GPL v2");
++MODULE_DESCRIPTION("Kindle Oasis battery cover (soda) driver");
+diff --git a/drivers/staging/android/ion/ion.c b/drivers/staging/android/ion/ion.c
+index 21c14a22..764762d2 100644
+--- a/drivers/staging/android/ion/ion.c
++++ b/drivers/staging/android/ion/ion.c
+@@ -382,7 +382,7 @@ struct device *ion_device_get_by_client(struct ion_client *client)
+ 		return NULL;
+ }
+ 
+-static bool ion_handle_validate(struct ion_client *client,
++bool ion_handle_validate(struct ion_client *client,
+ 				struct ion_handle *handle)
+ {
+ 	WARN_ON(!mutex_is_locked(&client->lock));
+diff --git a/drivers/usb/gadget/configfs.c b/drivers/usb/gadget/configfs.c
+index 7461e644..8a2a9fbf 100644
+--- a/drivers/usb/gadget/configfs.c
++++ b/drivers/usb/gadget/configfs.c
+@@ -1171,11 +1171,12 @@ static struct configfs_attribute *interf_grp_attrs[] = {
+ 	NULL
+ };
+ 
+-int usb_os_desc_prepare_interf_dir(struct config_group *parent,
+-				   int n_interf,
+-				   struct usb_os_desc **desc,
+-				   char **names,
+-				   struct module *owner)
++struct config_group *usb_os_desc_prepare_interf_dir(
++		struct config_group *parent,
++		int n_interf,
++		struct usb_os_desc **desc,
++		char **names,
++		struct module *owner)
+ {
+ 	struct config_group *os_desc_group;
+ 	struct config_item_type *os_desc_type, *interface_type;
+@@ -1187,7 +1188,7 @@ int usb_os_desc_prepare_interf_dir(struct config_group *parent,
+ 
+ 	char *vlabuf = kzalloc(vla_group_size(data_chunk), GFP_KERNEL);
+ 	if (!vlabuf)
+-		return -ENOMEM;
++		return ERR_PTR(-ENOMEM);
+ 
+ 	os_desc_group = vla_ptr(vlabuf, data_chunk, os_desc_group);
+ 	os_desc_type = vla_ptr(vlabuf, data_chunk, os_desc_type);
+@@ -1212,7 +1213,7 @@ int usb_os_desc_prepare_interf_dir(struct config_group *parent,
+ 		configfs_add_default_group(&d->group, os_desc_group);
+ 	}
+ 
+-	return 0;
++	return os_desc_group;
+ }
+ EXPORT_SYMBOL(usb_os_desc_prepare_interf_dir);
+ 
+diff --git a/fs/ext4/ioctl.c b/fs/ext4/ioctl.c
+index ac9f678a..f52131d3 100644
+--- a/fs/ext4/ioctl.c
++++ b/fs/ext4/ioctl.c
+@@ -760,7 +760,7 @@ long ext4_ioctl(struct file *filp, unsigned int cmd, unsigned long arg)
+ 		    sizeof(range)))
+ 			return -EFAULT;
+ 
+-		ret = ext4_trim_fs(sb, &range);
++		ret = ext4_trim_fs(sb, &range, 0);
+ 		if (ret < 0)
+ 			return ret;
+ 
+diff --git a/fs/namei.c b/fs/namei.c
+index a1b17411..e078e7de 100644
+--- a/fs/namei.c
++++ b/fs/namei.c
+@@ -221,10 +221,9 @@ getname_kernel(const char * filename)
+ 	if (len <= EMBEDDED_NAME_MAX) {
+ 		result->name = (char *)result->iname;
+ 	} else if (len <= PATH_MAX) {
+-		const size_t size = offsetof(struct filename, iname[1]);
+ 		struct filename *tmp;
+ 
+-		tmp = kmalloc(size, GFP_KERNEL);
++		tmp = kmalloc(sizeof(*tmp), GFP_KERNEL);
+ 		if (unlikely(!tmp)) {
+ 			__putname(result);
+ 			return ERR_PTR(-ENOMEM);
+@@ -376,9 +375,11 @@ EXPORT_SYMBOL(generic_permission);
+  * flag in inode->i_opflags, that says "this has not special
+  * permission function, use the fast case".
+  */
+-static inline int do_inode_permission(struct inode *inode, int mask)
++static inline int do_inode_permission(struct vfsmount *mnt, struct inode *inode, int mask)
+ {
+ 	if (unlikely(!(inode->i_opflags & IOP_FASTPERM))) {
++		if (likely(mnt && inode->i_op->permission2))
++			return inode->i_op->permission2(mnt, inode, mask);
+ 		if (likely(inode->i_op->permission))
+ 			return inode->i_op->permission(inode, mask);
+ 
+@@ -402,7 +403,7 @@ static inline int do_inode_permission(struct inode *inode, int mask)
+  * This does not check for a read-only file system.  You probably want
+  * inode_permission().
+  */
+-int __inode_permission(struct inode *inode, int mask)
++int __inode_permission2(struct vfsmount *mnt, struct inode *inode, int mask)
+ {
+ 	int retval;
+ 
+@@ -422,7 +423,7 @@ int __inode_permission(struct inode *inode, int mask)
+ 			return -EACCES;
+ 	}
+ 
+-	retval = do_inode_permission(inode, mask);
++	retval = do_inode_permission(mnt, inode, mask);
+ 	if (retval)
+ 		return retval;
+ 
+@@ -430,7 +431,14 @@ int __inode_permission(struct inode *inode, int mask)
+ 	if (retval)
+ 		return retval;
+ 
+-	return security_inode_permission(inode, mask);
++	retval = security_inode_permission(inode, mask);
++	return retval;
++}
++EXPORT_SYMBOL(__inode_permission2);
++
++int __inode_permission(struct inode *inode, int mask)
++{
++	return __inode_permission2(NULL, inode, mask);
+ }
+ EXPORT_SYMBOL(__inode_permission);
+ 
+@@ -466,14 +474,20 @@ static int sb_permission(struct super_block *sb, struct inode *inode, int mask)
+  *
+  * When checking for MAY_APPEND, MAY_WRITE must also be set in @mask.
+  */
+-int inode_permission(struct inode *inode, int mask)
++int inode_permission2(struct vfsmount *mnt, struct inode *inode, int mask)
+ {
+ 	int retval;
+ 
+ 	retval = sb_permission(inode->i_sb, inode, mask);
+ 	if (retval)
+ 		return retval;
+-	return __inode_permission(inode, mask);
++	return __inode_permission2(mnt, inode, mask);
++}
++EXPORT_SYMBOL(inode_permission2);
++
++int inode_permission(struct inode *inode, int mask)
++{
++	return inode_permission2(NULL, inode, mask);
+ }
+ EXPORT_SYMBOL(inode_permission);
+ 
+@@ -579,10 +593,9 @@ static int __nd_alloc_stack(struct nameidata *nd)
+ static bool path_connected(const struct path *path)
+ {
+ 	struct vfsmount *mnt = path->mnt;
+-	struct super_block *sb = mnt->mnt_sb;
+ 
+-	/* Bind mounts and multi-root filesystems can have disconnected paths */
+-	if (!(sb->s_iflags & SB_I_MULTIROOT) && (mnt->mnt_root == sb->s_root))
++	/* Only bind mounts can have disconnected paths */
++	if (mnt->mnt_root == mnt->mnt_sb->s_root)
+ 		return true;
+ 
+ 	return is_subdir(path->dentry, mnt->mnt_root);
+@@ -892,8 +905,8 @@ static inline void put_link(struct nameidata *nd)
+ 
+ int sysctl_protected_symlinks __read_mostly = 0;
+ int sysctl_protected_hardlinks __read_mostly = 0;
+-int sysctl_protected_fifos __read_mostly;
+-int sysctl_protected_regular __read_mostly;
++int sysctl_protected_fifos __read_mostly = 0;
++int sysctl_protected_regular __read_mostly = 0;
+ 
+ /**
+  * may_follow_link - Check symlink following for unsafe situations
+@@ -1007,46 +1020,6 @@ static int may_linkat(struct path *link)
+ 	return -EPERM;
+ }
+ 
+-/**
+- * may_create_in_sticky - Check whether an O_CREAT open in a sticky directory
+- *			  should be allowed, or not, on files that already
+- *			  exist.
+- * @dir_mode: mode bits of directory
+- * @dir_uid: owner of directory
+- * @inode: the inode of the file to open
+- *
+- * Block an O_CREAT open of a FIFO (or a regular file) when:
+- *   - sysctl_protected_fifos (or sysctl_protected_regular) is enabled
+- *   - the file already exists
+- *   - we are in a sticky directory
+- *   - we don't own the file
+- *   - the owner of the directory doesn't own the file
+- *   - the directory is world writable
+- * If the sysctl_protected_fifos (or sysctl_protected_regular) is set to 2
+- * the directory doesn't have to be world writable: being group writable will
+- * be enough.
+- *
+- * Returns 0 if the open is allowed, -ve on error.
+- */
+-static int may_create_in_sticky(umode_t dir_mode, kuid_t dir_uid,
+-				struct inode * const inode)
+-{
+-	if ((!sysctl_protected_fifos && S_ISFIFO(inode->i_mode)) ||
+-	    (!sysctl_protected_regular && S_ISREG(inode->i_mode)) ||
+-	    likely(!(dir_mode & S_ISVTX)) ||
+-	    uid_eq(inode->i_uid, dir_uid) ||
+-	    uid_eq(current_fsuid(), inode->i_uid))
+-		return 0;
+-
+-	if (likely(dir_mode & 0002) ||
+-	    (dir_mode & 0020 &&
+-	     ((sysctl_protected_fifos >= 2 && S_ISFIFO(inode->i_mode)) ||
+-	      (sysctl_protected_regular >= 2 && S_ISREG(inode->i_mode))))) {
+-		return -EACCES;
+-	}
+-	return 0;
+-}
+-
+ static __always_inline
+ const char *get_link(struct nameidata *nd)
+ {
+@@ -1165,6 +1138,9 @@ static int follow_automount(struct path *path, struct nameidata *nd,
+ 	    path->dentry->d_inode)
+ 		return -EISDIR;
+ 
++	if (path->dentry->d_sb->s_user_ns != &init_user_ns)
++		return -EACCES;
++
+ 	nd->total_link_count++;
+ 	if (nd->total_link_count >= 40)
+ 		return -ELOOP;
+@@ -1370,7 +1346,7 @@ static int follow_dotdot_rcu(struct nameidata *nd)
+ 			nd->path.dentry = parent;
+ 			nd->seq = seq;
+ 			if (unlikely(!path_connected(&nd->path)))
+-				return -ECHILD;
++				return -ENOENT;
+ 			break;
+ 		} else {
+ 			struct mount *mnt = real_mount(nd->path.mnt);
+@@ -1707,13 +1683,13 @@ static struct dentry *lookup_slow(const struct qstr *name,
+ static inline int may_lookup(struct nameidata *nd)
+ {
+ 	if (nd->flags & LOOKUP_RCU) {
+-		int err = inode_permission(nd->inode, MAY_EXEC|MAY_NOT_BLOCK);
++		int err = inode_permission2(nd->path.mnt, nd->inode, MAY_EXEC|MAY_NOT_BLOCK);
+ 		if (err != -ECHILD)
+ 			return err;
+ 		if (unlazy_walk(nd, NULL, 0))
+ 			return -ECHILD;
+ 	}
+-	return inode_permission(nd->inode, MAY_EXEC);
++	return inode_permission2(nd->path.mnt, nd->inode, MAY_EXEC);
+ }
+ 
+ static inline int handle_dots(struct nameidata *nd, int type)
+@@ -2179,19 +2155,17 @@ static const char *path_init(struct nameidata *nd, unsigned flags)
+ 	int retval = 0;
+ 	const char *s = nd->name->name;
+ 
+-	if (!*s)
+-		flags &= ~LOOKUP_RCU;
+-
+ 	nd->last_type = LAST_ROOT; /* if there are only slashes... */
+ 	nd->flags = flags | LOOKUP_JUMPED | LOOKUP_PARENT;
+ 	nd->depth = 0;
+ 	if (flags & LOOKUP_ROOT) {
+ 		struct dentry *root = nd->root.dentry;
++		struct vfsmount *mnt = nd->root.mnt;
+ 		struct inode *inode = root->d_inode;
+ 		if (*s) {
+ 			if (!d_can_lookup(root))
+ 				return ERR_PTR(-ENOTDIR);
+-			retval = inode_permission(inode, MAY_EXEC);
++			retval = inode_permission2(mnt, inode, MAY_EXEC);
+ 			if (retval)
+ 				return ERR_PTR(retval);
+ 		}
+@@ -2456,6 +2430,7 @@ EXPORT_SYMBOL(vfs_path_lookup);
+ /**
+  * lookup_one_len - filesystem helper to lookup single pathname component
+  * @name:	pathname component to lookup
++ * @mnt:	mount we are looking up on
+  * @base:	base directory to lookup from
+  * @len:	maximum length @len should be interpreted to
+  *
+@@ -2464,7 +2439,7 @@ EXPORT_SYMBOL(vfs_path_lookup);
+  *
+  * The caller must hold base->i_mutex.
+  */
+-struct dentry *lookup_one_len(const char *name, struct dentry *base, int len)
++struct dentry *lookup_one_len2(const char *name, struct vfsmount *mnt, struct dentry *base, int len)
+ {
+ 	struct qstr this;
+ 	unsigned int c;
+@@ -2498,12 +2473,18 @@ struct dentry *lookup_one_len(const char *name, struct dentry *base, int len)
+ 			return ERR_PTR(err);
+ 	}
+ 
+-	err = inode_permission(base->d_inode, MAY_EXEC);
++	err = inode_permission2(mnt, base->d_inode, MAY_EXEC);
+ 	if (err)
+ 		return ERR_PTR(err);
+ 
+ 	return __lookup_hash(&this, base, 0);
+ }
++EXPORT_SYMBOL(lookup_one_len2);
++
++struct dentry *lookup_one_len(const char *name, struct dentry *base, int len)
++{
++	return lookup_one_len2(name, NULL, base, len);
++}
+ EXPORT_SYMBOL(lookup_one_len);
+ 
+ /**
+@@ -2806,7 +2787,7 @@ EXPORT_SYMBOL(__check_sticky);
+  * 11. We don't allow removal of NFS sillyrenamed files; it's handled by
+  *     nfs_async_unlink().
+  */
+-static int may_delete(struct inode *dir, struct dentry *victim, bool isdir)
++static int may_delete(struct vfsmount *mnt, struct inode *dir, struct dentry *victim, bool isdir)
+ {
+ 	struct inode *inode = d_backing_inode(victim);
+ 	int error;
+@@ -2818,7 +2799,7 @@ static int may_delete(struct inode *dir, struct dentry *victim, bool isdir)
+ 	BUG_ON(victim->d_parent->d_inode != dir);
+ 	audit_inode_child(dir, victim, AUDIT_TYPE_CHILD_DELETE);
+ 
+-	error = inode_permission(dir, MAY_WRITE | MAY_EXEC);
++	error = inode_permission2(mnt, dir, MAY_WRITE | MAY_EXEC);
+ 	if (error)
+ 		return error;
+ 	if (IS_APPEND(dir))
+@@ -2850,7 +2831,7 @@ static int may_delete(struct inode *dir, struct dentry *victim, bool isdir)
+  *  4. We should have write and exec permissions on dir
+  *  5. We can't do it if dir is immutable (done in permission())
+  */
+-static inline int may_create(struct inode *dir, struct dentry *child)
++static inline int may_create(struct vfsmount *mnt, struct inode *dir, struct dentry *child)
+ {
+ 	struct user_namespace *s_user_ns;
+ 	audit_inode_child(dir, child, AUDIT_TYPE_CHILD_CREATE);
+@@ -2862,7 +2843,7 @@ static inline int may_create(struct inode *dir, struct dentry *child)
+ 	if (!kuid_has_mapping(s_user_ns, current_fsuid()) ||
+ 	    !kgid_has_mapping(s_user_ns, current_fsgid()))
+ 		return -EOVERFLOW;
+-	return inode_permission(dir, MAY_WRITE | MAY_EXEC);
++	return inode_permission2(mnt, dir, MAY_WRITE | MAY_EXEC);
+ }
+ 
+ /*
+@@ -2909,10 +2890,10 @@ void unlock_rename(struct dentry *p1, struct dentry *p2)
+ }
+ EXPORT_SYMBOL(unlock_rename);
+ 
+-int vfs_create(struct inode *dir, struct dentry *dentry, umode_t mode,
+-		bool want_excl)
++int vfs_create2(struct vfsmount *mnt, struct inode *dir, struct dentry *dentry,
++		umode_t mode, bool want_excl)
+ {
+-	int error = may_create(dir, dentry);
++	int error = may_create(mnt, dir, dentry);
+ 	if (error)
+ 		return error;
+ 
+@@ -2928,6 +2909,13 @@ int vfs_create(struct inode *dir, struct dentry *dentry, umode_t mode,
+ 		fsnotify_create(dir, dentry);
+ 	return error;
+ }
++EXPORT_SYMBOL(vfs_create2);
++
++int vfs_create(struct inode *dir, struct dentry *dentry, umode_t mode,
++		bool want_excl)
++{
++	return vfs_create2(NULL, dir, dentry, mode, want_excl);
++}
+ EXPORT_SYMBOL(vfs_create);
+ 
+ bool may_open_dev(const struct path *path)
+@@ -2939,6 +2927,7 @@ bool may_open_dev(const struct path *path)
+ static int may_open(struct path *path, int acc_mode, int flag)
+ {
+ 	struct dentry *dentry = path->dentry;
++	struct vfsmount *mnt = path->mnt;
+ 	struct inode *inode = dentry->d_inode;
+ 	int error;
+ 
+@@ -2963,7 +2952,7 @@ static int may_open(struct path *path, int acc_mode, int flag)
+ 		break;
+ 	}
+ 
+-	error = inode_permission(inode, MAY_OPEN | acc_mode);
++	error = inode_permission2(mnt, inode, MAY_OPEN | acc_mode);
+ 	if (error)
+ 		return error;
+ 
+@@ -2998,7 +2987,7 @@ static int handle_truncate(struct file *filp)
+ 	if (!error)
+ 		error = security_path_truncate(path);
+ 	if (!error) {
+-		error = do_truncate(path->dentry, 0,
++		error = do_truncate2(path->mnt, path->dentry, 0,
+ 				    ATTR_MTIME|ATTR_CTIME|ATTR_OPEN,
+ 				    filp);
+ 	}
+@@ -3015,17 +3004,11 @@ static inline int open_to_namei_flags(int flag)
+ 
+ static int may_o_create(const struct path *dir, struct dentry *dentry, umode_t mode)
+ {
+-	struct user_namespace *s_user_ns;
+ 	int error = security_path_mknod(dir, dentry, mode, 0);
+ 	if (error)
+ 		return error;
+ 
+-	s_user_ns = dir->dentry->d_sb->s_user_ns;
+-	if (!kuid_has_mapping(s_user_ns, current_fsuid()) ||
+-	    !kgid_has_mapping(s_user_ns, current_fsgid()))
+-		return -EOVERFLOW;
+-
+-	error = inode_permission(dir->dentry->d_inode, MAY_WRITE | MAY_EXEC);
++	error = inode_permission2(dir->mnt, dir->dentry->d_inode, MAY_WRITE | MAY_EXEC);
+ 	if (error)
+ 		return error;
+ 
+@@ -3260,8 +3243,6 @@ static int do_last(struct nameidata *nd,
+ 		   int *opened)
+ {
+ 	struct dentry *dir = nd->path.dentry;
+-	kuid_t dir_uid = nd->inode->i_uid;
+-	umode_t dir_mode = nd->inode->i_mode;
+ 	int open_flag = op->open_flag;
+ 	bool will_truncate = (open_flag & O_TRUNC) != 0;
+ 	bool got_write = false;
+@@ -3400,15 +3381,9 @@ static int do_last(struct nameidata *nd,
+ 	if (error)
+ 		return error;
+ 	audit_inode(nd->name, nd->path.dentry, 0);
+-	if (open_flag & O_CREAT) {
+-		error = -EISDIR;
+-		if (d_is_dir(nd->path.dentry))
+-			goto out;
+-		error = may_create_in_sticky(dir_mode, dir_uid,
+-					     d_backing_inode(nd->path.dentry));
+-		if (unlikely(error))
+-			goto out;
+-	}
++	error = -EISDIR;
++	if ((open_flag & O_CREAT) && d_is_dir(nd->path.dentry))
++		goto out;
+ 	error = -ENOTDIR;
+ 	if ((nd->flags & LOOKUP_DIRECTORY) && !d_can_lookup(nd->path.dentry))
+ 		goto out;
+@@ -3464,7 +3439,7 @@ static int do_tmpfile(struct nameidata *nd, unsigned flags,
+ 		goto out;
+ 	dir = path.dentry->d_inode;
+ 	/* we want directory to be writable */
+-	error = inode_permission(dir, MAY_WRITE | MAY_EXEC);
++	error = inode_permission2(nd->path.mnt, dir, MAY_WRITE | MAY_EXEC);
+ 	if (error)
+ 		goto out2;
+ 	if (!dir->i_op->tmpfile) {
+@@ -3717,9 +3692,9 @@ inline struct dentry *user_path_create(int dfd, const char __user *pathname,
+ }
+ EXPORT_SYMBOL(user_path_create);
+ 
+-int vfs_mknod(struct inode *dir, struct dentry *dentry, umode_t mode, dev_t dev)
++int vfs_mknod2(struct vfsmount *mnt, struct inode *dir, struct dentry *dentry, umode_t mode, dev_t dev)
+ {
+-	int error = may_create(dir, dentry);
++	int error = may_create(mnt, dir, dentry);
+ 
+ 	if (error)
+ 		return error;
+@@ -3743,6 +3718,12 @@ int vfs_mknod(struct inode *dir, struct dentry *dentry, umode_t mode, dev_t dev)
+ 		fsnotify_create(dir, dentry);
+ 	return error;
+ }
++EXPORT_SYMBOL(vfs_mknod2);
++
++int vfs_mknod(struct inode *dir, struct dentry *dentry, umode_t mode, dev_t dev)
++{
++	return vfs_mknod2(NULL, dir, dentry, mode, dev);
++}
+ EXPORT_SYMBOL(vfs_mknod);
+ 
+ static int may_mknod(umode_t mode)
+@@ -3785,12 +3766,12 @@ SYSCALL_DEFINE4(mknodat, int, dfd, const char __user *, filename, umode_t, mode,
+ 		goto out;
+ 	switch (mode & S_IFMT) {
+ 		case 0: case S_IFREG:
+-			error = vfs_create(path.dentry->d_inode,dentry,mode,true);
++			error = vfs_create2(path.mnt, path.dentry->d_inode,dentry,mode,true);
+ 			if (!error)
+ 				ima_post_path_mknod(dentry);
+ 			break;
+ 		case S_IFCHR: case S_IFBLK:
+-			error = vfs_mknod(path.dentry->d_inode,dentry,mode,
++			error = vfs_mknod2(path.mnt, path.dentry->d_inode,dentry,mode,
+ 					new_decode_dev(dev));
+ 			break;
+ 		case S_IFIFO: case S_IFSOCK:
+@@ -3811,9 +3792,9 @@ SYSCALL_DEFINE3(mknod, const char __user *, filename, umode_t, mode, unsigned, d
+ 	return sys_mknodat(AT_FDCWD, filename, mode, dev);
+ }
+ 
+-int vfs_mkdir(struct inode *dir, struct dentry *dentry, umode_t mode)
++int vfs_mkdir2(struct vfsmount *mnt, struct inode *dir, struct dentry *dentry, umode_t mode)
+ {
+-	int error = may_create(dir, dentry);
++	int error = may_create(mnt, dir, dentry);
+ 	unsigned max_links = dir->i_sb->s_max_links;
+ 
+ 	if (error)
+@@ -3835,6 +3816,12 @@ int vfs_mkdir(struct inode *dir, struct dentry *dentry, umode_t mode)
+ 		fsnotify_mkdir(dir, dentry);
+ 	return error;
+ }
++EXPORT_SYMBOL(vfs_mkdir2);
++
++int vfs_mkdir(struct inode *dir, struct dentry *dentry, umode_t mode)
++{
++	return vfs_mkdir2(NULL, dir, dentry, mode);
++}
+ EXPORT_SYMBOL(vfs_mkdir);
+ 
+ SYSCALL_DEFINE3(mkdirat, int, dfd, const char __user *, pathname, umode_t, mode)
+@@ -3853,7 +3840,7 @@ SYSCALL_DEFINE3(mkdirat, int, dfd, const char __user *, pathname, umode_t, mode)
+ 		mode &= ~current_umask();
+ 	error = security_path_mkdir(&path, dentry, mode);
+ 	if (!error)
+-		error = vfs_mkdir(path.dentry->d_inode, dentry, mode);
++		error = vfs_mkdir2(path.mnt, path.dentry->d_inode, dentry, mode);
+ 	done_path_create(&path, dentry);
+ 	if (retry_estale(error, lookup_flags)) {
+ 		lookup_flags |= LOOKUP_REVAL;
+@@ -3867,9 +3854,9 @@ SYSCALL_DEFINE2(mkdir, const char __user *, pathname, umode_t, mode)
+ 	return sys_mkdirat(AT_FDCWD, pathname, mode);
+ }
+ 
+-int vfs_rmdir(struct inode *dir, struct dentry *dentry)
++int vfs_rmdir2(struct vfsmount *mnt, struct inode *dir, struct dentry *dentry)
+ {
+-	int error = may_delete(dir, dentry, 1);
++	int error = may_delete(mnt, dir, dentry, 1);
+ 
+ 	if (error)
+ 		return error;
+@@ -3904,6 +3891,12 @@ int vfs_rmdir(struct inode *dir, struct dentry *dentry)
+ 		d_delete(dentry);
+ 	return error;
+ }
++EXPORT_SYMBOL(vfs_rmdir2);
++
++int vfs_rmdir(struct inode *dir, struct dentry *dentry)
++{
++	return vfs_rmdir2(NULL, dir, dentry);
++}
+ EXPORT_SYMBOL(vfs_rmdir);
+ 
+ static long do_rmdir(int dfd, const char __user *pathname)
+@@ -3949,7 +3942,7 @@ static long do_rmdir(int dfd, const char __user *pathname)
+ 	error = security_path_rmdir(&path, dentry);
+ 	if (error)
+ 		goto exit3;
+-	error = vfs_rmdir(path.dentry->d_inode, dentry);
++	error = vfs_rmdir2(path.mnt, path.dentry->d_inode, dentry);
+ exit3:
+ 	dput(dentry);
+ exit2:
+@@ -3988,10 +3981,10 @@ SYSCALL_DEFINE1(rmdir, const char __user *, pathname)
+  * be appropriate for callers that expect the underlying filesystem not
+  * to be NFS exported.
+  */
+-int vfs_unlink(struct inode *dir, struct dentry *dentry, struct inode **delegated_inode)
++int vfs_unlink2(struct vfsmount *mnt, struct inode *dir, struct dentry *dentry, struct inode **delegated_inode)
+ {
+ 	struct inode *target = dentry->d_inode;
+-	int error = may_delete(dir, dentry, 0);
++	int error = may_delete(mnt, dir, dentry, 0);
+ 
+ 	if (error)
+ 		return error;
+@@ -4026,6 +4019,12 @@ int vfs_unlink(struct inode *dir, struct dentry *dentry, struct inode **delegate
+ 
+ 	return error;
+ }
++EXPORT_SYMBOL(vfs_unlink2);
++
++int vfs_unlink(struct inode *dir, struct dentry *dentry, struct inode **delegated_inode)
++{
++	return vfs_unlink2(NULL, dir, dentry, delegated_inode);
++}
+ EXPORT_SYMBOL(vfs_unlink);
+ 
+ /*
+@@ -4073,7 +4072,7 @@ static long do_unlinkat(int dfd, const char __user *pathname)
+ 		error = security_path_unlink(&path, dentry);
+ 		if (error)
+ 			goto exit2;
+-		error = vfs_unlink(path.dentry->d_inode, dentry, &delegated_inode);
++		error = vfs_unlink2(path.mnt, path.dentry->d_inode, dentry, &delegated_inode);
+ exit2:
+ 		dput(dentry);
+ 	}
+@@ -4123,9 +4122,9 @@ SYSCALL_DEFINE1(unlink, const char __user *, pathname)
+ 	return do_unlinkat(AT_FDCWD, pathname);
+ }
+ 
+-int vfs_symlink(struct inode *dir, struct dentry *dentry, const char *oldname)
++int vfs_symlink2(struct vfsmount *mnt, struct inode *dir, struct dentry *dentry, const char *oldname)
+ {
+-	int error = may_create(dir, dentry);
++	int error = may_create(mnt, dir, dentry);
+ 
+ 	if (error)
+ 		return error;
+@@ -4142,6 +4141,12 @@ int vfs_symlink(struct inode *dir, struct dentry *dentry, const char *oldname)
+ 		fsnotify_create(dir, dentry);
+ 	return error;
+ }
++EXPORT_SYMBOL(vfs_symlink2);
++
++int vfs_symlink(struct inode *dir, struct dentry *dentry, const char *oldname)
++{
++	return vfs_symlink2(NULL, dir, dentry, oldname);
++}
+ EXPORT_SYMBOL(vfs_symlink);
+ 
+ SYSCALL_DEFINE3(symlinkat, const char __user *, oldname,
+@@ -4164,7 +4169,7 @@ SYSCALL_DEFINE3(symlinkat, const char __user *, oldname,
+ 
+ 	error = security_path_symlink(&path, dentry, from->name);
+ 	if (!error)
+-		error = vfs_symlink(path.dentry->d_inode, dentry, from->name);
++		error = vfs_symlink2(path.mnt, path.dentry->d_inode, dentry, from->name);
+ 	done_path_create(&path, dentry);
+ 	if (retry_estale(error, lookup_flags)) {
+ 		lookup_flags |= LOOKUP_REVAL;
+@@ -4199,7 +4204,7 @@ SYSCALL_DEFINE2(symlink, const char __user *, oldname, const char __user *, newn
+  * be appropriate for callers that expect the underlying filesystem not
+  * to be NFS exported.
+  */
+-int vfs_link(struct dentry *old_dentry, struct inode *dir, struct dentry *new_dentry, struct inode **delegated_inode)
++int vfs_link2(struct vfsmount *mnt, struct dentry *old_dentry, struct inode *dir, struct dentry *new_dentry, struct inode **delegated_inode)
+ {
+ 	struct inode *inode = old_dentry->d_inode;
+ 	unsigned max_links = dir->i_sb->s_max_links;
+@@ -4208,7 +4213,7 @@ int vfs_link(struct dentry *old_dentry, struct inode *dir, struct dentry *new_de
+ 	if (!inode)
+ 		return -ENOENT;
+ 
+-	error = may_create(dir, new_dentry);
++	error = may_create(mnt, dir, new_dentry);
+ 	if (error)
+ 		return error;
+ 
+@@ -4258,6 +4263,12 @@ int vfs_link(struct dentry *old_dentry, struct inode *dir, struct dentry *new_de
+ 		fsnotify_link(dir, inode, new_dentry);
+ 	return error;
+ }
++EXPORT_SYMBOL(vfs_link2);
++
++int vfs_link(struct dentry *old_dentry, struct inode *dir, struct dentry *new_dentry, struct inode **delegated_inode)
++{
++	return vfs_link2(NULL, old_dentry, dir, new_dentry, delegated_inode);
++}
+ EXPORT_SYMBOL(vfs_link);
+ 
+ /*
+@@ -4313,7 +4324,7 @@ SYSCALL_DEFINE5(linkat, int, olddfd, const char __user *, oldname,
+ 	error = security_path_link(old_path.dentry, &new_path, new_dentry);
+ 	if (error)
+ 		goto out_dput;
+-	error = vfs_link(old_path.dentry, new_path.dentry->d_inode, new_dentry, &delegated_inode);
++	error = vfs_link2(old_path.mnt, old_path.dentry, new_path.dentry->d_inode, new_dentry, &delegated_inode);
+ out_dput:
+ 	done_path_create(&new_path, new_dentry);
+ 	if (delegated_inode) {
+@@ -4388,17 +4399,18 @@ SYSCALL_DEFINE2(link, const char __user *, oldname, const char __user *, newname
+  *	   ->i_mutex on parents, which works but leads to some truly excessive
+  *	   locking].
+  */
+-int vfs_rename(struct inode *old_dir, struct dentry *old_dentry,
++int vfs_rename2(struct vfsmount *mnt,
++	       struct inode *old_dir, struct dentry *old_dentry,
+ 	       struct inode *new_dir, struct dentry *new_dentry,
+ 	       struct inode **delegated_inode, unsigned int flags)
+ {
+ 	int error;
+ 	bool is_dir = d_is_dir(old_dentry);
++	struct name_snapshot old_name;
+ 	struct inode *source = old_dentry->d_inode;
+ 	struct inode *target = new_dentry->d_inode;
+ 	bool new_is_dir = false;
+ 	unsigned max_links = new_dir->i_sb->s_max_links;
+-	struct name_snapshot old_name;
+ 
+ 	/*
+ 	 * Check source == target.
+@@ -4407,19 +4419,19 @@ int vfs_rename(struct inode *old_dir, struct dentry *old_dentry,
+ 	if (d_real_inode(old_dentry) == d_real_inode(new_dentry))
+ 		return 0;
+ 
+-	error = may_delete(old_dir, old_dentry, is_dir);
++	error = may_delete(mnt, old_dir, old_dentry, is_dir);
+ 	if (error)
+ 		return error;
+ 
+ 	if (!target) {
+-		error = may_create(new_dir, new_dentry);
++		error = may_create(mnt, new_dir, new_dentry);
+ 	} else {
+ 		new_is_dir = d_is_dir(new_dentry);
+ 
+ 		if (!(flags & RENAME_EXCHANGE))
+-			error = may_delete(new_dir, new_dentry, is_dir);
++			error = may_delete(mnt, new_dir, new_dentry, is_dir);
+ 		else
+-			error = may_delete(new_dir, new_dentry, new_is_dir);
++			error = may_delete(mnt, new_dir, new_dentry, new_is_dir);
+ 	}
+ 	if (error)
+ 		return error;
+@@ -4433,12 +4445,12 @@ int vfs_rename(struct inode *old_dir, struct dentry *old_dentry,
+ 	 */
+ 	if (new_dir != old_dir) {
+ 		if (is_dir) {
+-			error = inode_permission(source, MAY_WRITE);
++			error = inode_permission2(mnt, source, MAY_WRITE);
+ 			if (error)
+ 				return error;
+ 		}
+ 		if ((flags & RENAME_EXCHANGE) && new_is_dir) {
+-			error = inode_permission(target, MAY_WRITE);
++			error = inode_permission2(mnt, target, MAY_WRITE);
+ 			if (error)
+ 				return error;
+ 		}
+@@ -4515,6 +4527,14 @@ int vfs_rename(struct inode *old_dir, struct dentry *old_dentry,
+ 
+ 	return error;
+ }
++EXPORT_SYMBOL(vfs_rename2);
++
++int vfs_rename(struct inode *old_dir, struct dentry *old_dentry,
++	       struct inode *new_dir, struct dentry *new_dentry,
++	       struct inode **delegated_inode, unsigned int flags)
++{
++	return vfs_rename2(NULL, old_dir, old_dentry, new_dir, new_dentry, delegated_inode, flags);
++}
+ EXPORT_SYMBOL(vfs_rename);
+ 
+ SYSCALL_DEFINE5(renameat2, int, olddfd, const char __user *, oldname,
+@@ -4628,7 +4648,7 @@ SYSCALL_DEFINE5(renameat2, int, olddfd, const char __user *, oldname,
+ 				     &new_path, new_dentry, flags);
+ 	if (error)
+ 		goto exit5;
+-	error = vfs_rename(old_path.dentry->d_inode, old_dentry,
++	error = vfs_rename2(old_path.mnt, old_path.dentry->d_inode, old_dentry,
+ 			   new_path.dentry->d_inode, new_dentry,
+ 			   &delegated_inode, flags);
+ exit5:
+@@ -4673,7 +4693,7 @@ SYSCALL_DEFINE2(rename, const char __user *, oldname, const char __user *, newna
+ 
+ int vfs_whiteout(struct inode *dir, struct dentry *dentry)
+ {
+-	int error = may_create(dir, dentry);
++	int error = may_create(NULL, dir, dentry);
+ 	if (error)
+ 		return error;
+ 
+@@ -4802,7 +4822,7 @@ int __page_symlink(struct inode *inode, const char *symname, int len, int nofs)
+ {
+ 	struct address_space *mapping = inode->i_mapping;
+ 	struct page *page;
+-	void *fsdata = NULL;
++	void *fsdata;
+ 	int err;
+ 	unsigned int flags = AOP_FLAG_UNINTERRUPTIBLE;
+ 	if (nofs)
+diff --git a/fs/namespace.c b/fs/namespace.c
+index c1b947e7..e243941b 100644
+--- a/fs/namespace.c
++++ b/fs/namespace.c
+@@ -999,7 +999,6 @@ vfs_kern_mount(struct file_system_type *type, int flags, const char *name, void
+ 
+ 	root = mount_fs(type, flags, name, &mnt->mnt, data);
+ 	if (IS_ERR(root)) {
+-		kfree(mnt->mnt.data);
+ 		mnt_free_id(mnt);
+ 		free_vfsmnt(mnt);
+ 		return ERR_CAST(root);
+@@ -1119,7 +1118,6 @@ static struct mount *clone_mnt(struct mount *old, struct dentry *root,
+ 	return mnt;
+ 
+  out_free:
+-	kfree(mnt->mnt.data);
+ 	mnt_free_id(mnt);
+ 	free_vfsmnt(mnt);
+ 	return ERR_PTR(err);
+diff --git a/kernel/exit.c b/kernel/exit.c
+index 46a7c2ba..2fc97313 100644
+--- a/kernel/exit.c
++++ b/kernel/exit.c
+@@ -14,7 +14,6 @@
+ #include <linux/tty.h>
+ #include <linux/iocontext.h>
+ #include <linux/key.h>
+-#include <linux/security.h>
+ #include <linux/cpu.h>
+ #include <linux/acct.h>
+ #include <linux/tsacct_kern.h>
+@@ -55,8 +54,6 @@
+ #include <linux/shm.h>
+ #include <linux/kcov.h>
+ 
+-#include "sched/tune.h"
+-
+ #include <asm/uaccess.h>
+ #include <asm/unistd.h>
+ #include <asm/pgtable.h>
+@@ -466,7 +463,7 @@ static void exit_mm(struct task_struct *tsk)
+ 	struct mm_struct *mm = tsk->mm;
+ 	struct core_state *core_state;
+ 
+-	mm_release(tsk, mm);
++	exit_mm_release(tsk, mm);
+ 	if (!mm)
+ 		return;
+ 	sync_mm_rss(mm);
+@@ -485,7 +482,10 @@ static void exit_mm(struct task_struct *tsk)
+ 		up_read(&mm->mmap_sem);
+ 
+ 		self.task = tsk;
+-		self.next = xchg(&core_state->dumper.next, &self);
++		if (self.task->flags & PF_SIGNALED)
++			self.next = xchg(&core_state->dumper.next, &self);
++		else
++			self.task = NULL;
+ 		/*
+ 		 * Implies mb(), the result of xchg() must be visible
+ 		 * to core_state->dumper.
+@@ -527,12 +527,14 @@ static struct task_struct *find_alive_thread(struct task_struct *p)
+ 	return NULL;
+ }
+ 
+-static struct task_struct *find_child_reaper(struct task_struct *father)
++static struct task_struct *find_child_reaper(struct task_struct *father,
++						struct list_head *dead)
+ 	__releases(&tasklist_lock)
+ 	__acquires(&tasklist_lock)
+ {
+ 	struct pid_namespace *pid_ns = task_active_pid_ns(father);
+ 	struct task_struct *reaper = pid_ns->child_reaper;
++	struct task_struct *p, *n;
+ 
+ 	if (likely(reaper != father))
+ 		return reaper;
+@@ -548,6 +550,12 @@ static struct task_struct *find_child_reaper(struct task_struct *father)
+ 		panic("Attempted to kill init! exitcode=0x%08x\n",
+ 			father->signal->group_exit_code ?: father->exit_code);
+ 	}
++
++	list_for_each_entry_safe(p, n, dead, ptrace_entry) {
++		list_del_init(&p->ptrace_entry);
++		release_task(p);
++	}
++
+ 	zap_pid_ns_processes(pid_ns);
+ 	write_lock_irq(&tasklist_lock);
+ 
+@@ -634,7 +642,7 @@ static void forget_original_parent(struct task_struct *father,
+ 		exit_ptrace(father, dead);
+ 
+ 	/* Can drop and reacquire tasklist_lock */
+-	reaper = find_child_reaper(father);
++	reaper = find_child_reaper(father, dead);
+ 	if (list_empty(&father->children))
+ 		return;
+ 
+@@ -733,8 +741,12 @@ void __noreturn do_exit(long code)
+ 	int group_dead;
+ 	TASKS_RCU(int tasks_rcu_i);
+ 
+-	profile_task_exit(tsk);
+-	kcov_task_exit(tsk);
++	/*
++	 * We can get here from a kernel oops, sometimes with preemption off.
++	 * Start by checking for critical errors.
++	 * Then fix up important state like USER_DS and preemption.
++	 * Then do everything else.
++	 */
+ 
+ 	WARN_ON(blk_needs_flush_plug(tsk));
+ 
+@@ -752,6 +764,16 @@ void __noreturn do_exit(long code)
+ 	 */
+ 	set_fs(USER_DS);
+ 
++	if (unlikely(in_atomic())) {
++		pr_info("note: %s[%d] exited with preempt_count %d\n",
++			current->comm, task_pid_nr(current),
++			preempt_count());
++		preempt_count_set(PREEMPT_ENABLED);
++	}
++
++	profile_task_exit(tsk);
++	kcov_task_exit(tsk);
++
+ 	ptrace_event(PTRACE_EVENT_EXIT, code);
+ 
+ 	validate_creds_for_do_exit(tsk);
+@@ -762,41 +784,12 @@ void __noreturn do_exit(long code)
+ 	 */
+ 	if (unlikely(tsk->flags & PF_EXITING)) {
+ 		pr_alert("Fixing recursive fault but reboot is needed!\n");
+-		/*
+-		 * We can do this unlocked here. The futex code uses
+-		 * this flag just to verify whether the pi state
+-		 * cleanup has been done or not. In the worst case it
+-		 * loops once more. We pretend that the cleanup was
+-		 * done as there is no way to return. Either the
+-		 * OWNER_DIED bit is set by now or we push the blocked
+-		 * task into the wait for ever nirwana as well.
+-		 */
+-		tsk->flags |= PF_EXITPIDONE;
++		futex_exit_recursive(tsk);
+ 		set_current_state(TASK_UNINTERRUPTIBLE);
+ 		schedule();
+ 	}
+ 
+-	exit_signals(tsk);  /* sets PF_EXITING */
+-
+-	schedtune_exit_task(tsk);
+-
+-	/*
+-	 * Ensure that all new tsk->pi_lock acquisitions must observe
+-	 * PF_EXITING. Serializes against futex.c:attach_to_pi_owner().
+-	 */
+-	smp_mb();
+-	/*
+-	 * Ensure that we must observe the pi_state in exit_mm() ->
+-	 * mm_release() -> exit_pi_state_list().
+-	 */
+-	raw_spin_unlock_wait(&tsk->pi_lock);
+-
+-	if (unlikely(in_atomic())) {
+-		pr_info("note: %s[%d] exited with preempt_count %d\n",
+-			current->comm, task_pid_nr(current),
+-			preempt_count());
+-		preempt_count_set(PREEMPT_ENABLED);
+-	}
++	exit_signals(tsk);
+ 
+ 	/* sync mm's RSS info before statistics gathering */
+ 	if (tsk->mm)
+@@ -863,12 +856,6 @@ void __noreturn do_exit(long code)
+ 	 * Make sure we are holding no locks:
+ 	 */
+ 	debug_check_no_locks_held();
+-	/*
+-	 * We can do this unlocked here. The futex code uses this flag
+-	 * just to verify whether the pi state cleanup has been done
+-	 * or not. In the worst case it loops once more.
+-	 */
+-	tsk->flags |= PF_EXITPIDONE;
+ 
+ 	if (tsk->io_context)
+ 		exit_io_context(tsk);
+@@ -1354,7 +1341,7 @@ static int wait_task_continued(struct wait_opts *wo, struct task_struct *p)
+  * Returns nonzero for a final return, when we have unlocked tasklist_lock.
+  * Returns zero if the search for a child should continue;
+  * then ->notask_error is 0 if @p is an eligible child,
+- * or another error from security_task_wait(), or still -ECHILD.
++ * or still -ECHILD.
+  */
+ static int wait_consider_task(struct wait_opts *wo, int ptrace,
+ 				struct task_struct *p)
+@@ -1374,20 +1361,6 @@ static int wait_consider_task(struct wait_opts *wo, int ptrace,
+ 	if (!ret)
+ 		return ret;
+ 
+-	ret = security_task_wait(p);
+-	if (unlikely(ret < 0)) {
+-		/*
+-		 * If we have not yet seen any eligible child,
+-		 * then let this error code replace -ECHILD.
+-		 * A permission error will give the user a clue
+-		 * to look for security policy problems, rather
+-		 * than for mysterious wait bugs.
+-		 */
+-		if (wo->notask_error)
+-			wo->notask_error = ret;
+-		return 0;
+-	}
+-
+ 	if (unlikely(exit_state == EXIT_TRACE)) {
+ 		/*
+ 		 * ptrace == 0 means we are the natural parent. In this case
+@@ -1480,7 +1453,7 @@ static int wait_consider_task(struct wait_opts *wo, int ptrace,
+  * Returns nonzero for a final return, when we have unlocked tasklist_lock.
+  * Returns zero if the search for a child should continue; then
+  * ->notask_error is 0 if there were any eligible children,
+- * or another error from security_task_wait(), or still -ECHILD.
++ * or still -ECHILD.
+  */
+ static int do_wait_thread(struct wait_opts *wo, struct task_struct *tsk)
+ {
+@@ -1667,6 +1640,10 @@ SYSCALL_DEFINE4(wait4, pid_t, upid, int __user *, stat_addr,
+ 			__WNOTHREAD|__WCLONE|__WALL))
+ 		return -EINVAL;
+ 
++	/* -INT_MIN is not defined */
++	if (upid == INT_MIN)
++		return -ESRCH;
++
+ 	if (upid == -1)
+ 		type = PIDTYPE_MAX;
+ 	else if (upid < 0) {

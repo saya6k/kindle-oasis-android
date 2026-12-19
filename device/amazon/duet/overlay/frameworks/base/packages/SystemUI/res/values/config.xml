@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Kindle Oasis (duet) E-Ink SystemUI overlay: plain colors, opaque bars, 1-pull Quick Settings -->
+<resources>
+    <bool name="config_gradientColors">false</bool>
+    <bool name="config_opaqueSystemBars">true</bool>
+    <bool name="config_quickSettingsOnFirstPull">true</bool>
+    <string name="config_navBarLayout" translatable="false">left[.5W],duet_quick[1WC],back[1WC];home;recent[1WC],duet_refresh[1WC],right[.5W]</string>
+</resources>

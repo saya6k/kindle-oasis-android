@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Kindle Oasis (duet) SystemUI overlay: keep the static 5-button E-Ink nav bar layout -->
+<resources>
+    <string name="config_navBarLayout" translatable="false">left[.5W],duet_quick[1WC],back[1WC];home;recent[1WC],duet_refresh[1WC],right[.5W]</string>
+</resources>
