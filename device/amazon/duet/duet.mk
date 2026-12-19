@@ -27,9 +27,9 @@ $(call inherit-product-if-exists, external/hyphenation-patterns/patterns.mk)
 $(call inherit-product-if-exists, frameworks/base/data/keyboards/keyboards.mk)
 $(call inherit-product-if-exists, frameworks/webview/chromium/chromium.mk)
 
-# Minimal AOSP E-Ink reader apps (open-source Launcher3Go + Browser2; no third-party APKs)
+# Minimal license-clean E-Ink home + AOSP apps (no third-party APKs)
 PRODUCT_PACKAGES += \
-    Launcher3Go \
+    DuetHome \
     Browser2 \
     Settings \
     SystemUI \
@@ -134,6 +134,7 @@ PRODUCT_PACKAGES += \
 PRODUCT_COPY_FILES += \
     $(LOCAL_PATH)/init.duet.rc:$(TARGET_COPY_OUT_VENDOR)/etc/init/hw/init.duet.rc \
     $(LOCAL_PATH)/fstab.duet:$(TARGET_COPY_OUT_VENDOR)/etc/fstab.duet \
+    $(LOCAL_PATH)/duet-first-boot.sh:$(TARGET_COPY_OUT_VENDOR)/etc/duet-first-boot.sh \
     $(LOCAL_PATH)/ueventd.duet.rc:$(TARGET_COPY_OUT_VENDOR)/ueventd.rc \
     $(LOCAL_PATH)/idc/cyttsp4_mt.idc:$(TARGET_COPY_OUT_VENDOR)/usr/idc/cyttsp4_mt.idc \
     $(LOCAL_PATH)/idc/gpiokey.idc:$(TARGET_COPY_OUT_VENDOR)/usr/idc/gpiokey.idc \

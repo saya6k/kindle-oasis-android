@@ -6,6 +6,8 @@ Kindle Oasis 1(8세대, 2016, 코드네임 `duet`, 펌웨어 5.16.2.1.1)에서 A
 
 English: [README.en.md](README.en.md)
 
+최신 검증 릴리스: [v1.0.1](https://github.com/saya6k/kindle-oasis-android11/releases/tag/v1.0.1) — Kindle Oasis 1 실기기에서 부팅, `DuetHome`, Wi-Fi, ADB, 첫 부팅 기본값 적용을 검증했습니다.
+
 ## 공개 릴리스에 대해
 
 이 저장소의 **공개 빌드**는 라이선스 문제가 없는 구성만 담았습니다.
@@ -13,7 +15,7 @@ English: [README.en.md](README.en.md)
 - 순정 Amazon 스플래시 이미지·폰트·잠자기 그림은 포함하지 않습니다.
 - Broadcom Wi-Fi/Bluetooth 펌웨어·NVRAM·HCD는 포함하지 않습니다.
 - Android 로봇 아이콘(Google 상표)은 사용하지 않습니다.
-- 재배포가 허용되지 않는 서드파티 앱은 빼고 AOSP의 `Launcher3Go`(홈)와 `Browser2`(브라우저)를 포함했습니다.
+- 재배포가 허용되지 않는 서드파티 앱은 빼고 자체 E-Ink 홈 `DuetHome`(Apache-2.0)과 AOSP `Browser2`(브라우저)를 포함했습니다.
   - Readblio: PolyForm Strict 1.0.0(재배포 금지)이라 제외
   - Dropship: 재배포 가능한 공개 라이선스가 확인되지 않아 제외
   - EinkBro: GPLv3라 공개 이미지에서는 제외(필요하면 각자 정당하게 취득한 APK를 설치)
@@ -49,7 +51,7 @@ English: [README.en.md](README.en.md)
 - 전원 버튼 길게 누르기: Android 10 스타일의 우측 세로 흰 패널(`전원 끄기` / `다시 시작`), 배경 스크림·애니메이션·GC16 깜박임 없음.
 - E-Ink UI: 상단 상태 바 숨김, 하단 5버튼 내비게이션 바는 아래쪽 스와이프로만 표시, 빠른 설정 패널, 전면 조명 0~24, 파일 앱 애니메이션/스크림 제거 등.
 - 공개 런처에는 사전 Wi-Fi/SSH(순정 루트 라이브러리·Wi-Fi 자격증명·SSH 키 포함)가 들어 있지 않습니다. Android 자체 Wi-Fi 설정을 사용하세요. 부팅 후 셸이 필요하면 각자 빌드에서 `scripts/local-a11/a11-launcher.sh`(개발용)를 참고하세요.
-- 앱은 AOSP 기본 앱과 `Launcher3Go`, `Browser2`, `KindleKeyboard`만 포함합니다. 서드파티 앱 설치는 각자 라이선스를 지켜 진행하세요.
+- 앱은 AOSP 기본 앱과 자체 E-Ink 홈 `DuetHome`, `Browser2`, `KindleKeyboard`만 포함합니다. 서드파티 앱 설치는 각자 라이선스를 지켜 진행하세요.
 
 ### BYOD 스플래시 (선택)
 
@@ -79,9 +81,9 @@ AOSP 11(`RSV1.210329.107` / Android 11 기반)과 Linux 4.9.337을 사용합니�
 
 | 파일 | SHA-256 |
 |---|---|
-| `Android11-Duet.sh` | `1495c49f32e25926dfa19d0e1dae71f1d20726054424c0727063835e56876b97` |
-| `system.img` | `9b058f51d134d64bc8f56fd3c271e09be965cf51f3e647172cdd0ba778ee2eca` |
-| `vendor.img` | `faa554426b213a5a9778fbec7f28ac32b90defaca568688851eb4c7e55c67c55` |
+| `Android11-Duet.sh` | `aae9d8cbba0720ea0b938ab8de1c5ca3369d191818fca89c794d8ca3e6d16b68` |
+| `system.img` | `2c0e4f526ec4dbf4ae2b8ae6c9a4c4cc5b730b9a40f4fe10d189bd0f19ad3499` |
+| `vendor.img` | `67f3b6aada608c5eb551e2b1cc36eb42c81791f11303848155c7f969aa493f95` |
 | `data.img` | `0a567be519ddbf85b5a8a159ce558a5aa063a0dd4816b02309888881b5e59864` |
 
 ## 라이선스

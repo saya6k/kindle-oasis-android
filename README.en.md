@@ -6,6 +6,8 @@ An unofficial personal port that boots Android 11 (AOSP 11) on the Kindle Oasis 
 
 Korean: [README.md](README.md)
 
+Latest verified release: [v1.0.1](https://github.com/saya6k/kindle-oasis-android11/releases/tag/v1.0.1) — verified on a Kindle Oasis 1 for boot, `DuetHome`, Wi-Fi, ADB, and first-boot defaults.
+
 ## Public release
 
 The public build contains only license-clean components:
@@ -13,7 +15,7 @@ The public build contains only license-clean components:
 - No stock Amazon splash image, fonts, or screensaver artwork
 - No Broadcom Wi-Fi/Bluetooth firmware, NVRAM, or HCD files
 - No Android robot icon (Google trademark); the splash uses our own generic gear icon
-- No restricted third-party APKs; the public image uses AOSP `Launcher3Go` (home) and `Browser2` instead
+- No restricted third-party APKs; the public image uses the in-tree `DuetHome` E-Ink launcher (Apache-2.0) and AOSP `Browser2` instead
   - Readblio (PolyForm Strict 1.0.0, redistribution not allowed), Dropship (no public redistribution license), and EinkBro (GPLv3) are not shipped
 - Device-owned data (firmware, panel waveform, MAC, storage layout, optional stock splash compositing) is read at run time from the user's own stock KindleOS (BYOD), see [docs/BYOD.md](docs/BYOD.md)
 
@@ -42,7 +44,7 @@ The public build contains only license-clean components:
 - Power menu: Android 10-style right-side white panel (`Power off` / `Restart`), no scrim, no animation, no GC16 flash.
 - E-Ink UI: hidden status bar, bottom 5-button navigation bar revealed only by a bottom-edge swipe, Quick Panel, frontlight 0–24, reduced motion/animations in Files.
 - The public launcher embeds no preinit Wi-Fi/SSH rootfs libraries, Wi-Fi credentials, or SSH keys; use Android's own Wi-Fi setup.
-- Apps: AOSP apps plus `KindleKeyboard`, `Launcher3Go`, and `Browser2` only.
+- Apps: AOSP apps plus `KindleKeyboard`, `DuetHome`, and `Browser2` only.
 
 ### Optional BYOD splash
 
@@ -65,9 +67,9 @@ See [docs/BUILD.md](docs/BUILD.md) (Korean). Public release hashes:
 
 | File | SHA-256 |
 |---|---|
-| `Android11-Duet.sh` | `1495c49f32e25926dfa19d0e1dae71f1d20726054424c0727063835e56876b97` |
-| `system.img` | `9b058f51d134d64bc8f56fd3c271e09be965cf51f3e647172cdd0ba778ee2eca` |
-| `vendor.img` | `faa554426b213a5a9778fbec7f28ac32b90defaca568688851eb4c7e55c67c55` |
+| `Android11-Duet.sh` | `aae9d8cbba0720ea0b938ab8de1c5ca3369d191818fca89c794d8ca3e6d16b68` |
+| `system.img` | `2c0e4f526ec4dbf4ae2b8ae6c9a4c4cc5b730b9a40f4fe10d189bd0f19ad3499` |
+| `vendor.img` | `67f3b6aada608c5eb551e2b1cc36eb42c81791f11303848155c7f969aa493f95` |
 | `data.img` | `0a567be519ddbf85b5a8a159ce558a5aa063a0dd4816b02309888881b5e59864` |
 
 ## License

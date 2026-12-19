@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Duet Home</string>
+    <string name="label_browser">브라우저</string>
+    <string name="label_files">파일</string>
+    <string name="label_settings">설정</string>
+    <string name="battery_charging">%1$d%%  충전 중</string>
+    <string name="battery_level">%1$d%%</string>
+    <string name="launch_failed">%1$s 실행 실패</string>
+</resources>

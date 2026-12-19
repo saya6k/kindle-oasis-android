@@ -7,7 +7,8 @@
 | 구성 요소 | 버전 | 라이선스 | 소스 |
 |---|---|---|---|
 | Android 오픈 소스 프로젝트(AOSP) | Android 11 (`RSV1.210329.107` / Android 11 기반) | 대부분 Apache-2.0, 프로젝트별 NOTICE 기준 | https://android.googlesource.com , 저장소 `patches/`, `device/amazon/duet/`, `scripts/` |
-| AOSP Launcher3Go, Browser2 | AOSP 11 | Apache-2.0 | AOSP `packages/apps/Launcher3`, `packages/apps/Browser2` |
+| DuetHome | 이 프로젝트 | Apache-2.0 | `device/amazon/duet/apps/DuetHome/` |
+| AOSP Browser2 | AOSP 11 | Apache-2.0 | AOSP `packages/apps/Browser2` |
 | Android System WebView (Chromium) | LineageOS 공식 ARMv7 `159.0.8154.80` 프리빌트 | BSD-3-Clause 등, Blink LGPL-2.1 | Chromium 159 / LineageOS `android_external_chromium-webview`; 아래 "소스 제공" 참고 |
 | SwiftShader / Subzero | AOSP 11 | Apache-2.0, Subzero NCSA | AOSP `external/swiftshader`, `patches/aosp/external-swiftshader.patch` |
 | KindleKeyboard | 이 프로젝트 | Apache-2.0 | `device/amazon/duet/apps/KindleKeyboard/` |

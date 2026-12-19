@@ -11,7 +11,7 @@
   - `scripts/final-fixes/`의 적용 스크립트들(전원 메뉴, 부팅 스플래시, 파일 앱 애니메이션, 내비게이션 바 등)
   - `device/amazon/duet/composer/`, `epdc/`, `gralloc/`, `health/`, `lights/`, `power/`, `sensors/` HAL/컴포저
   - `device/amazon/duet/apps/KindleKeyboard/` (Apache-2.0)
-- 공개 빌드에서는 서드파티 APK(Readblio/Dropship/EinkBro)를 제외하고 `Launcher3Go`, `Browser2`를 포함합니다. WebView는 AOSP `external/chromium-webview`에 LineageOS 공식 ARMv7 Chromium `159.0.8154.80` 프리빌트를 넣어 빌드했습니다(소스 제공은 `THIRD_PARTY.md` 참고).
+- 공개 빌드에서는 서드파티 APK(Readblio/Dropship/EinkBro)를 제외하고 자체 E-Ink 홈 `DuetHome`(Apache-2.0, `device/amazon/duet/apps/DuetHome/`)과 `Browser2`를 포함합니다. WebView는 AOSP `external/chromium-webview`에 LineageOS 공식 ARMv7 Chromium `159.0.8154.80` 프리빌트를 넣어 빌드했습니다(소스 제공은 `THIRD_PARTY.md` 참고).
 - 빌드:
 
 ```bash
@@ -43,7 +43,7 @@ e2fsck -fn data.img
 - 공개 런처 스크립트: `scripts/local-a11/a11-launcher-public.sh`
   - `boot/`의 helper에 Linux 커널/공개 initramfs를 패킹
   - 공개 initramfs에는 `busybox`(1.36.1, `config/busybox-1.36.1.config`, GPL-2.0-only), `epdc-test`, `epdc-splash`, `epdc-dots`, `duetloop`, 공개 기본 스플래시(`boot-splash.raw`, `boot-dots.raw`)만 포함
-  - `scripts/local-a11/a10-init-public`을 preinit로 사용: 순정 라이브러리/자격증명/SSH 없이 스플래시→5원 애니메이션→Android 인계, `/firmware/image`를 `$R/vendor/firmware`에 bind mount
+  - `scripts/local-a11/a10-init-public`을 preinit로 사용: 순정 라이브러리/자격증명/SSH 없이 스플래시→5원 애니메이션→Android 인계, BYOD 펌웨어로 brcmfmac 초기 로딩 후 `/firmware/image`를 `$R/vendor/firmware`에 bind mount
   - 기본 스플래시는 순정 이미지 없이 흰 바탕에 우리 오버레이만 합성해 생성
   - 선택: 빌드 시 자기 Kindle의 `splash.png`로 BYOD 스플래시를 만들려면 `scripts/local-a11/byod-splash/` 사용
 - 빌드 실행(개발 환경 예):
@@ -71,7 +71,7 @@ python3 scripts/local-a11/byod-splash/apply_aosp_splash_patch.py \
 
 | 파일 | SHA-256 |
 |---|---|
-| `Android11-Duet.sh` | `1495c49f32e25926dfa19d0e1dae71f1d20726054424c0727063835e56876b97` |
-| `system.img` | `9b058f51d134d64bc8f56fd3c271e09be965cf51f3e647172cdd0ba778ee2eca` |
-| `vendor.img` | `faa554426b213a5a9778fbec7f28ac32b90defaca568688851eb4c7e55c67c55` |
+| `Android11-Duet.sh` | `aae9d8cbba0720ea0b938ab8de1c5ca3369d191818fca89c794d8ca3e6d16b68` |
+| `system.img` | `2c0e4f526ec4dbf4ae2b8ae6c9a4c4cc5b730b9a40f4fe10d189bd0f19ad3499` |
+| `vendor.img` | `67f3b6aada608c5eb551e2b1cc36eb42c81791f11303848155c7f969aa493f95` |
 | `data.img` | `0a567be519ddbf85b5a8a159ce558a5aa063a0dd4816b02309888881b5e59864` |

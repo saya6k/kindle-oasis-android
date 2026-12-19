@@ -7,7 +7,8 @@ Third-party components in this repository and the public release. File-level lic
 | Component | Version | License | Source |
 |---|---|---|---|
 | Android Open Source Project (AOSP) | Android 11 (`RSV1.210329.107` / Android 11 based) | Mostly Apache-2.0, per-project NOTICE | https://android.googlesource.com , repo `patches/`, `device/amazon/duet/`, `scripts/` |
-| AOSP Launcher3Go, Browser2 | AOSP 11 | Apache-2.0 | AOSP `packages/apps/Launcher3`, `packages/apps/Browser2` |
+| DuetHome | This project | Apache-2.0 | `device/amazon/duet/apps/DuetHome/` |
+| AOSP Browser2 | AOSP 11 | Apache-2.0 | AOSP `packages/apps/Browser2` |
 | Android System WebView (Chromium) | LineageOS official ARMv7 `159.0.8154.80` prebuilt | BSD-3-Clause etc., Blink LGPL-2.1 | Chromium 159 / LineageOS `android_external_chromium-webview`; see source offer below |
 | SwiftShader / Subzero | AOSP 11 | Apache-2.0, Subzero NCSA | AOSP `external/swiftshader`, `patches/aosp/external-swiftshader.patch` |
 | KindleKeyboard | This project | Apache-2.0 | `device/amazon/duet/apps/KindleKeyboard/` |

@@ -88,8 +88,32 @@ k "$(cat /tmp/pmic.log | tr '\n' ' ')"
 ) &
 epdc_pid=$!
 # Public clean boot: no Kindle root filesystem libraries, Wi-Fi credentials or
-# SSH keys are embedded. Android's own Wi-Fi/Bluetooth drivers load firmware
-# extracted from this device by the launcher helper (BYOD).
+# SSH keys are embedded. The Wi-Fi firmware/NVRAM come from the user's own
+# KindleOS via the launcher helper archive (BYOD); feed them to brcmfmac's
+# fallback loader before Android takes over. Bluetooth HCD and the same files
+# remain available to Android through the /vendor/firmware bind mount below.
+FW=/firmware/image/brcm; NV=/tmp/nvram.txt
+cp $FW/brcmfmac43430-sdio.txt $NV
+n=0; while [ ! -b /dev/mmcblk1boot0 ] && [ $n -lt 10 ]; do sleep 1; n=$((n+1)); done
+MAC=$(dd if=/dev/mmcblk1boot0 bs=16 skip=$((0x5e03)) count=1 2>/dev/null | head -c 12 | tr A-F a-f | sed 's/../&:/g;s/:$//')
+if echo "$MAC" | grep -qE '^([0-9a-f]{2}:){5}[0-9a-f]{2}$'; then
+	sed -i "s/^\(il0\)\{0,1\}macaddr=.*/\1macaddr=$MAC/" $NV
+	k "WIFI: MAC $MAC from idme"
+else
+	k "WIFI: no MAC in idme ('$MAC'), keeping the NVRAM's"; MAC=
+fi
+t=0
+while [ $t -lt 40 ] && [ ! -e /sys/class/net/wlan0 ]; do
+	for d in /sys/class/firmware/brcm!*; do
+		[ -e "$d/loading" ] || continue
+		case "$d" in *.txt) src=$NV ;; *) src=$FW/brcmfmac43430-sdio.bin ;; esac
+		echo 1 > "$d/loading"; cat "$src" > "$d/data"; echo 0 > "$d/loading"
+		k "WIFI: fallback gave ${d##*/}"
+	done
+	sleep 1; t=$((t+1))
+done
+k "WIFI: after ${t}s net=$(ls /sys/class/net | tr '\n' ' ')"
+if [ -e /sys/class/net/wlan0 ]; then [ -z "$MAC" ] || ip link set wlan0 address $MAC; fi
 k "MEM: $(grep -E 'MemTotal|MemFree' /proc/meminfo | tr -s ' ' | tr '\n' ' ')"
 n=0
 while [ ! -e /tmp/epdc-ready ] && [ $n -lt 35 ]; do sleep 1; n=$((n+1)); done
