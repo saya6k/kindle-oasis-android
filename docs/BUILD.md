@@ -74,11 +74,11 @@ python3 scripts/local-a11/byod-splash/apply_aosp_splash_patch.py \
 - 오버레이 렌더링에는 AOSP의 Apache-2.0 Roboto 글꼴을 사용했으며 글꼴 파일 자체는 저장소에 넣지 않았습니다(`make_aosp_overlay.py` 참고).
 - 생성한 `boot-splash.raw`, `boot-dots.raw`는 `android11/` 폴더에 두면 공개 런처가 실행 시 읽어 기본값을 덮어씁니다.
 
-## 4. 공개 릴리스 체크섬 (v1.0.1, Linux 4.9.337)
+## 4. 공개 릴리스 체크섬 (v1.1.0)
 
 | 파일 | SHA-256 |
 |---|---|
-| `Android11-Duet.sh` | `aae9d8cbba0720ea0b938ab8de1c5ca3369d191818fca89c794d8ca3e6d16b68` |
+| `Android11-Duet.sh` | `28e7d9923a07430f20aa022708757d69ccdd8cd46a02e3b7c4b3b6492a29f2bd` |
 | `system.img` | `2c0e4f526ec4dbf4ae2b8ae6c9a4c4cc5b730b9a40f4fe10d189bd0f19ad3499` |
-| `vendor.img` | `67f3b6aada608c5eb551e2b1cc36eb42c81791f11303848155c7f969aa493f95` |
+| `vendor.img` | `264250b4301c1cdf9fec6c8691a78f72a2744bf99aeafc42b1e570eab8dbbe50` |
 | `data.img` | `0a567be519ddbf85b5a8a159ce558a5aa063a0dd4816b02309888881b5e59864` |
