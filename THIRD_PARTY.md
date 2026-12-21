@@ -49,7 +49,7 @@ AOSP 이미지에는 아래 같은 카피레프트 구성 요소가 들어 있�
 
 이 프로젝트가 배포하는 바이너리(공개 릴리스의 `system.img`, `vendor.img`, `Android11-Duet.sh`, `data.img`)에 포함된 GPL/LGPL/MPL 구성 요소의 완전한 대응 소스는 아래 방법으로 제공합니다. 이 제안은 릴리스 날짜로부터 최소 3년간 유효합니다.
 
-1. **이 프로젝트의 변경분**: 이 저장소의 해당 소스/패치/스크립트(`device/amazon/duet/`, `boot/`, `patches/`, `scripts/`, `config/`)가 그대로 대응 소스입니다. 릴리스별 대응 소스는 그 릴리스 태그에 있습니다. v1.0.1(Linux 4.9.337)은 https://github.com/saya6k/kindle-oasis-android11/tree/v1.0.1 입니다.
+1. **이 프로젝트의 변경분**: 이 저장소의 해당 소스/패치/스크립트(`device/amazon/duet/`, `boot/`, `patches/`, `scripts/`, `config/`)가 그대로 대응 소스입니다. 릴리스별 대응 소스는 그 릴리스 태그에 있습니다. v1.0.1(Linux 4.9.337)은 https://github.com/saya6k/kindle-oasis-android/tree/v1.0.1 입니다.
 2. **업스트림 소스**:
    - AOSP 11: https://android.googlesource.com (매니페스트/태그와 저장소 패치 참고)
    - Linux 6.12.123 (duet): https://github.com/saya6k/linux-imx/tree/eedce280476872bfe4edf22a6ea61b29f85282c7 (NXP https://github.com/nxp-imx/linux-imx `lf-6.12.49-2.2.0` + https://git.kernel.org/pub/scm/linux/kernel/git/stable/linux-stable.git `v6.12.123`)

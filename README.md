@@ -1,4 +1,4 @@
-# kindle-oasis-android11
+# kindle-oasis-android
 
 Kindle Oasis 1(8세대, 2016, 코드네임 `duet`, 펌웨어 5.16.2.1.1)에서 Android 11(AOSP 11)을 부팅하는 비공식 개인 포트입니다.
 
@@ -6,9 +6,9 @@ Kindle Oasis 1(8세대, 2016, 코드네임 `duet`, 펌웨어 5.16.2.1.1)에서 A
 
 English: [README.en.md](README.en.md)
 
-최신 릴리스: [v1.1.0](https://github.com/saya6k/kindle-oasis-android11/releases/tag/v1.1.0) — 커널을 Linux 6.12.123으로 옮겼습니다. 화면을 끄면 deep 잠자기에 들어가고 전원 버튼·커버로 깨어납니다.
+최신 릴리스: [v1.1.0](https://github.com/saya6k/kindle-oasis-android/releases/tag/v1.1.0) — 커널을 Linux 6.12.123으로 옮겼습니다. 화면을 끄면 deep 잠자기에 들어가고 전원 버튼·커버로 깨어납니다.
 
-> v1.0.1 이전 릴리스는 Linux 4.9.337로 빌드되었고, 그 소스는 [v1.0.1 태그](https://github.com/saya6k/kindle-oasis-android11/tree/v1.0.1)에 있습니다.
+> v1.0.1 이전 릴리스는 Linux 4.9.337로 빌드되었고, 그 소스는 [v1.0.1 태그](https://github.com/saya6k/kindle-oasis-android/tree/v1.0.1)에 있습니다.
 
 ## 공개 릴리스에 대해
 
