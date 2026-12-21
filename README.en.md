@@ -1,4 +1,4 @@
-# kindle-oasis-android11
+# kindle-oasis-android
 
 An unofficial personal port that boots Android 11 (AOSP 11) on the Kindle Oasis 1 (8th generation, 2016, codename `duet`, firmware 5.16.2.1.1).
 
@@ -6,9 +6,9 @@ An unofficial personal port that boots Android 11 (AOSP 11) on the Kindle Oasis 
 
 Korean: [README.md](README.md)
 
-Latest release: [v1.1.0](https://github.com/saya6k/kindle-oasis-android11/releases/tag/v1.1.0) — moves the kernel to Linux 6.12.123: deep sleep when the screen turns off, woken by the power key or the cover.
+Latest release: [v1.1.0](https://github.com/saya6k/kindle-oasis-android/releases/tag/v1.1.0) — moves the kernel to Linux 6.12.123: deep sleep when the screen turns off, woken by the power key or the cover.
 
-> Releases up to v1.0.1 were built with Linux 4.9.337, whose sources stay at the [v1.0.1 tag](https://github.com/saya6k/kindle-oasis-android11/tree/v1.0.1).
+> Releases up to v1.0.1 were built with Linux 4.9.337, whose sources stay at the [v1.0.1 tag](https://github.com/saya6k/kindle-oasis-android/tree/v1.0.1).
 
 ## Public release
 

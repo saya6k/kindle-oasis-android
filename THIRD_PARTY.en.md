@@ -35,7 +35,7 @@ AOSP images include GPL/LGPL/MPL components; the exact per-file notices are in `
 
 Complete corresponding source for GPL/LGPL/MPL components in the public binaries is available for at least 3 years from the release date:
 
-1. **Our modifications**: the matching sources/patches/scripts in this repository (`device/amazon/duet/`, `boot/`, `patches/`, `scripts/`, `config/`). Each release's corresponding source is at its release tag; v1.0.1 (Linux 4.9.337) is https://github.com/saya6k/kindle-oasis-android11/tree/v1.0.1 .
+1. **Our modifications**: the matching sources/patches/scripts in this repository (`device/amazon/duet/`, `boot/`, `patches/`, `scripts/`, `config/`). Each release's corresponding source is at its release tag; v1.0.1 (Linux 4.9.337) is https://github.com/saya6k/kindle-oasis-android/tree/v1.0.1 .
 2. **Upstream sources**: AOSP 11 at https://android.googlesource.com ; Linux 6.12.123 (duet) at https://github.com/saya6k/linux-imx/tree/eedce280476872bfe4edf22a6ea61b29f85282c7 (NXP https://github.com/nxp-imx/linux-imx `lf-6.12.49-2.2.0` + https://git.kernel.org/pub/scm/linux/kernel/git/stable/linux-stable.git `v6.12.123`); Linux 4.9.337 for the v1.0.1 release at https://cdn.kernel.org/pub/linux/kernel/v4.x/linux-4.9.337.tar.xz ; BusyBox 1.36.1 at busybox.net; Chromium 159 / LineageOS WebView sources (the full Chromium source is several GB and not stored in this repository; request it via GitHub Issues).
 3. **How to request**: open a GitHub Issue naming the release version and component; we will point you to the exact source locations or arrange an archive.
 
