@@ -133,6 +133,7 @@ PRODUCT_PACKAGES += \
 # Init, fstab, ueventd, input, audio, Bluetooth, Wi-Fi, sleep screen assets
 PRODUCT_COPY_FILES += \
     $(LOCAL_PATH)/init.duet.rc:$(TARGET_COPY_OUT_VENDOR)/etc/init/hw/init.duet.rc \
+    $(LOCAL_PATH)/init.duet.usb.rc:$(TARGET_COPY_OUT_VENDOR)/etc/init/init.duet.usb.rc \
     $(LOCAL_PATH)/fstab.duet:$(TARGET_COPY_OUT_VENDOR)/etc/fstab.duet \
     $(LOCAL_PATH)/duet-first-boot.sh:$(TARGET_COPY_OUT_VENDOR)/etc/duet-first-boot.sh \
     $(LOCAL_PATH)/ueventd.duet.rc:$(TARGET_COPY_OUT_VENDOR)/ueventd.rc \

@@ -1,0 +1,41 @@
+From d273279f636a2eeeba718f23ca786f7196b186c6 Mon Sep 17 00:00:00 2001
+From: saya6k <saya6k@users.noreply.github.com>
+Date: Mon, 21 Dec 2026 14:01:29 +0900
+Subject: [PATCH 4/6] mxc_epdc_fb: restore pwrdown_delay after system suspend
+
+Suspend sets pwrdown_delay to FB_POWERDOWN_DISABLE to power the EPDC down
+by hand, and nothing set it back: after the first suspend the panel rails
+stayed up after every update. Keep the value and put it back once the
+powerdown is done, on success and on failure alike.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01Y1zycYnSPwWiipUhh5ohQg
+---
+ drivers/video/fbdev/mxc/mxc_epdc_fb.c | 6 +++---
+ 1 file changed, 3 insertions(+), 3 deletions(-)
+
+diff --git a/drivers/video/fbdev/mxc/mxc_epdc_fb.c b/drivers/video/fbdev/mxc/mxc_epdc_fb.c
+index 982a2b27c..ac1186743 100644
+--- a/drivers/video/fbdev/mxc/mxc_epdc_fb.c
++++ b/drivers/video/fbdev/mxc/mxc_epdc_fb.c
+@@ -5270,14 +5270,14 @@ static void mxc_epdc_fb_remove(struct platform_device *pdev)
+ static int mxc_epdc_fb_suspend(struct device *dev)
+ {
+ 	struct mxc_epdc_fb_data *data = dev_get_drvdata(dev);
++	int pwrdown_delay = data->pwrdown_delay;
+ 	int ret;
+ 
+ 	data->pwrdown_delay = FB_POWERDOWN_DISABLE;
+ 	ret = mxc_epdc_fb_blank(FB_BLANK_POWERDOWN, &data->info);
+-	if (ret)
+-		goto out;
++	/* left at FB_POWERDOWN_DISABLE, the panel rails would stay up after every update */
++	data->pwrdown_delay = pwrdown_delay;
+ 
+-out:
+ 	return ret;
+ }
+ 
+-- 
+2.47.3
+

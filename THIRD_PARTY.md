@@ -12,7 +12,7 @@
 | Android System WebView (Chromium) | LineageOS 공식 ARMv7 `159.0.8154.80` 프리빌트 | BSD-3-Clause 등, Blink LGPL-2.1 | Chromium 159 / LineageOS `android_external_chromium-webview`; 아래 "소스 제공" 참고 |
 | SwiftShader / Subzero | AOSP 11 | Apache-2.0, Subzero NCSA | AOSP `external/swiftshader`, `patches/aosp/external-swiftshader.patch` |
 | KindleKeyboard | 이 프로젝트 | Apache-2.0 | `device/amazon/duet/apps/KindleKeyboard/` |
-| Linux 커널 (`zImage`) | Linux 4.9.337 + 이 프로젝트 패치 | GPL-2.0-only | https://cdn.kernel.org/pub/linux/kernel/v4.x/linux-4.9.337.tar.xz , `patches/kernel/linux-duet-4.9.337.patch`, `config/linux-4.9.337-duet.config` |
+| Linux 커널 (`zImage`) | Linux 6.12.123 (NXP `lf-6.12.49-2.2.0` + linux-stable v6.12.123) + 이 프로젝트 패치 | GPL-2.0-only | https://github.com/saya6k/linux-imx/tree/duet-6.12.123 , `patches/kernel/linux-duet-6.12.123/`, `config/linux-6.12.123-duet.config` (v1.0.1 릴리스는 Linux 4.9.337: v1.0.1 태그의 `patches/kernel/linux-duet-4.9.337.patch`, `config/linux-4.9.337-duet.config`) |
 | BusyBox | 1.36.1 (정적) | GPL-2.0-only | https://busybox.net/downloads/busybox-1.36.1.tar.bz2 , `config/busybox-1.36.1.config` |
 | musl (helper 정적 링크) | musl-arm toolchain | MIT | https://musl.libc.org/ |
 | SHA-256 구현 | Brad Conte | 퍼블릭 도메인 | https://github.com/B-Con/crypto-algorithms (`boot/handoff/sha256.c`) |
@@ -43,7 +43,7 @@ AOSP 이미지에는 아래 같은 카피레프트 구성 요소가 들어 있�
 | libcore/ART (ojluni, OpenJDK) | AOSP `libcore`, `art` | GPL-2.0 with Classpath Exception | |
 | WebView (Chromium) | LineageOS/Chromium 159 | BSD-3-Clause 등, LGPL-2.1 | 아래 소스 제공 |
 | WebView 관련 정적 라이브러리 | AOSP | NOTICE 기준 | |
-| 커널 (`Android11-Duet.sh`의 `zImage`) | Linux 4.9.337 + 패치 | GPL-2.0-only | 저장소에 패치/설정, 업스트림 소스 링크 |
+| 커널 (`Android11-Duet.sh`의 `zImage`) | Linux 6.12.123 + 패치 (v1.0.1은 4.9.337) | GPL-2.0-only | 커널 트리 포크 브랜치, 저장소에 패치/설정 |
 
 ## 소스 제공 (Written offer)
 
@@ -52,7 +52,8 @@ AOSP 이미지에는 아래 같은 카피레프트 구성 요소가 들어 있�
 1. **이 프로젝트의 변경분**: 이 저장소의 해당 소스/패치/스크립트(`device/amazon/duet/`, `boot/`, `patches/`, `scripts/`, `config/`)가 그대로 대응 소스입니다.
 2. **업스트림 소스**:
    - AOSP 11: https://android.googlesource.com (매니페스트/태그와 저장소 패치 참고)
-   - Linux 4.9.337: https://cdn.kernel.org/pub/linux/kernel/v4.x/linux-4.9.337.tar.xz
+   - Linux 6.12.123 (duet): https://github.com/saya6k/linux-imx/tree/duet-6.12.123 (NXP https://github.com/nxp-imx/linux-imx `lf-6.12.49-2.2.0` + https://git.kernel.org/pub/scm/linux/kernel/git/stable/linux-stable.git `v6.12.123`)
+   - Linux 4.9.337 (v1.0.1 릴리스): https://cdn.kernel.org/pub/linux/kernel/v4.x/linux-4.9.337.tar.xz
    - BusyBox 1.36.1: https://busybox.net/downloads/busybox-1.36.1.tar.bz2
    - Chromium 159 / LineageOS WebView 프리빌트: Chromium 소스와 LineageOS `android_external_chromium-webview`의 해당 버전 소스. Chromium 전체 소스는 용량이 커서(수 GB) 저장소에 넣지 않았으며, 요청 시 GitHub Issues를 통해 소스 아카이브/다운로드 위치를 안내합니다.
 3. **요청 방법**: 이 저장소의 GitHub Issues에 릴리스 버전과 필요한 구성 요소를 적어 요청하면, 해당 릴리스에 사용된 소스의 위치(또는 패치/아카이브)를 안내합니다.

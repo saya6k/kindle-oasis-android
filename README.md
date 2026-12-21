@@ -8,6 +8,8 @@ English: [README.en.md](README.en.md)
 
 최신 검증 릴리스: [v1.0.1](https://github.com/saya6k/kindle-oasis-android11/releases/tag/v1.0.1) — Kindle Oasis 1 실기기에서 부팅, `DuetHome`, Wi-Fi, ADB, 첫 부팅 기본값 적용을 검증했습니다.
 
+> `main` 브랜치는 커널을 Linux 6.12.123으로 옮겼습니다(화면을 끄면 deep 잠자기에 들어가고 전원 버튼·커버로 깨어남). v1.0.1 릴리스 파일은 Linux 4.9.337로 빌드되었고, 그 소스는 [v1.0.1 태그](https://github.com/saya6k/kindle-oasis-android11/tree/v1.0.1)에 있습니다. 6.12 커널을 담은 릴리스는 다음 버전에서 나옵니다.
+
 ## 공개 릴리스에 대해
 
 이 저장소의 **공개 빌드**는 라이선스 문제가 없는 구성만 담았습니다.
@@ -47,7 +49,7 @@ English: [README.en.md](README.en.md)
 
 ### 공개 빌드의 동작
 
-- 부팅 화면: 우리가 직접 그린 기어 아이콘 + `AOSP` + `Android 11 · Linux 4.9.337-duet+` + RIDI 스타일 5원 로딩 애니메이션(흰 바탕). 순정 Amazon 스플래시를 쓰고 싶으면 아래 "BYOD 스플래시"를 참고하세요.
+- 부팅 화면: 우리가 직접 그린 기어 아이콘 + `AOSP` + `Android 11 · Linux 6.12.123-duet` + RIDI 스타일 5원 로딩 애니메이션(흰 바탕). 순정 Amazon 스플래시를 쓰고 싶으면 아래 "BYOD 스플래시"를 참고하세요.
 - 전원 버튼 길게 누르기: Android 10 스타일의 우측 세로 흰 패널(`전원 끄기` / `다시 시작`), 배경 스크림·애니메이션·GC16 깜박임 없음.
 - E-Ink UI: 상단 상태 바 숨김, 하단 5버튼 내비게이션 바는 아래쪽 스와이프로만 표시, 빠른 설정 패널, 전면 조명 0~24, 파일 앱 애니메이션/스크림 제거 등.
 - 공개 런처에는 사전 Wi-Fi/SSH(순정 루트 라이브러리·Wi-Fi 자격증명·SSH 키 포함)가 들어 있지 않습니다. Android 자체 Wi-Fi 설정을 사용하세요. 부팅 후 셸이 필요하면 각자 빌드에서 `scripts/local-a11/a11-launcher.sh`(개발용)를 참고하세요.
@@ -77,7 +79,7 @@ Android 부팅 시 펌웨어는 `/vendor/firmware`에 bind mount되어 커널의
 
 ## 빌드
 
-AOSP 11(`RSV1.210329.107` / Android 11 기반)과 Linux 4.9.337을 사용합니다. 소스 트리와 패치, 빌드 방법은 [docs/BUILD.md](docs/BUILD.md)에 있습니다. 공개 릴리스의 산출물은 다음 해시입니다.
+AOSP 11(`RSV1.210329.107` / Android 11 기반)과 Linux 6.12.123(NXP `linux-imx` `lf-6.12.49-2.2.0` + linux-stable v6.12.123, [saya6k/linux-imx `duet-6.12.123`](https://github.com/saya6k/linux-imx/tree/duet-6.12.123))을 사용합니다. 소스 트리와 패치, 빌드 방법은 [docs/BUILD.md](docs/BUILD.md)에 있습니다. v1.0.1 릴리스(Linux 4.9.337)의 산출물은 다음 해시입니다.
 
 | 파일 | SHA-256 |
 |---|---|
@@ -97,4 +99,4 @@ AOSP 11(`RSV1.210329.107` / Android 11 기반)과 Linux 4.9.337을 사용합니�
 
 - 부트 체인과 핸드오프 아이디어는 [saya6k/kindle-oasis-oreo](https://github.com/saya6k/kindle-oasis-oreo), [hbyxabc/readom](https://github.com/hbyxabc/readom)에서 이어졌습니다.
 - AOSP: https://source.android.com
-- Linux 4.9.337: https://cdn.kernel.org/pub/linux/kernel/v4.x/linux-4.9.337.tar.xz
+- Linux 6.12.123 (duet): https://github.com/saya6k/linux-imx/tree/duet-6.12.123

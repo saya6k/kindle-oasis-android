@@ -1,0 +1,1199 @@
+From 88e73318bf11e264307b980762a67ce29836d140 Mon Sep 17 00:00:00 2001
+From: saya6k <saya6k@users.noreply.github.com>
+Date: Mon, 21 Dec 2026 00:11:31 +0900
+Subject: [PATCH 2/6] duet: fix 6.12.123 merge mismatches and add
+ max170xx_battery to charger_supplied_to
+
+---
+ arch/arm/mach-imx/src.c            | 153 ++++++++++++---------------
+ drivers/dma-buf/dma-buf.c          |  32 ------
+ drivers/dma/fsl-edma-common.h      |  34 +-----
+ drivers/mfd/Kconfig                |  19 ++++
+ drivers/mfd/max77696-duet-cells.c  |   2 +-
+ drivers/net/phy/phy-core.c         |   5 +-
+ drivers/power/supply/Makefile      |   2 +
+ drivers/regulator/Kconfig          |   8 ++
+ drivers/usb/chipidea/bits.h        |   4 -
+ drivers/usb/chipidea/ci.h          |   1 -
+ drivers/usb/chipidea/ci_hdrc_imx.c |  63 ++----------
+ drivers/usb/chipidea/ci_hdrc_imx.h |   1 -
+ drivers/usb/chipidea/host.c        |  90 +---------------
+ drivers/usb/chipidea/usbmisc_imx.c | 159 -----------------------------
+ net/ethtool/common.c               |  12 ---
+ 15 files changed, 106 insertions(+), 479 deletions(-)
+
+diff --git a/arch/arm/mach-imx/src.c b/arch/arm/mach-imx/src.c
+index c3c80b4c3..2a2fc431d 100644
+--- a/arch/arm/mach-imx/src.c
++++ b/arch/arm/mach-imx/src.c
+@@ -6,7 +6,6 @@
+ 
+ #include <linux/init.h>
+ #include <linux/io.h>
+-#include <linux/iopoll.h>
+ #include <linux/of.h>
+ #include <linux/of_address.h>
+ #include <linux/platform_device.h>
+@@ -17,9 +16,7 @@
+ #include "hardware.h"
+ 
+ #define SRC_SCR				0x000
+-#define SRC_GPR1_V1			0x020
+-#define SRC_GPR1_V2			0x074
+-#define SRC_GPR1(gpr_v2)		((gpr_v2) ? SRC_GPR1_V2 : SRC_GPR1_V1)
++#define SRC_GPR1			0x020
+ #define BP_SRC_SCR_WARM_RESET_ENABLE	0
+ #define BP_SRC_SCR_SW_GPU_RST		1
+ #define BP_SRC_SCR_SW_VPU_RST		2
+@@ -29,17 +26,17 @@
+ #define BP_SRC_SCR_CORE1_RST		14
+ #define BP_SRC_SCR_CORE1_ENABLE		22
+ /* below is for i.MX7D */
++#define SRC_GPR1_V2			0x074
++#define SRC_A7RCR0			0x004
+ #define SRC_A7RCR1			0x008
+-#define BP_SRC_A7RCR1_A7_CORE1_ENABLE	1
+-#define GPC_CPU_PGC_SW_PUP_REQ		0xf0
+-#define GPC_CPU_PGC_SW_PDN_REQ		0xfc
+-#define GPC_PGC_C1			0x840
+-#define BM_CPU_PGC_SW_PDN_PUP_REQ_CORE1_A7	0x2
++#define SRC_M4RCR			0x00C
++
++#define BP_SRC_A7RCR0_A7_CORE_RESET0   0
++#define BP_SRC_A7RCR1_A7_CORE1_ENABLE  1
+ 
+ static void __iomem *src_base;
+-static DEFINE_SPINLOCK(scr_lock);
+-static bool gpr_v2;
+-static void __iomem *gpc_base;
++static DEFINE_SPINLOCK(src_lock);
++static bool m4_is_enabled;
+ 
+ static const int sw_reset_bits[5] = {
+ 	BP_SRC_SCR_SW_GPU_RST,
+@@ -49,6 +46,11 @@ static const int sw_reset_bits[5] = {
+ 	BP_SRC_SCR_SW_IPU2_RST
+ };
+ 
++bool imx_src_is_m4_enabled(void)
++{
++	return m4_is_enabled;
++}
++
+ static int imx_src_reset_module(struct reset_controller_dev *rcdev,
+ 		unsigned long sw_reset_idx)
+ {
+@@ -62,11 +64,11 @@ static int imx_src_reset_module(struct reset_controller_dev *rcdev,
+ 
+ 	bit = 1 << sw_reset_bits[sw_reset_idx];
+ 
+-	spin_lock_irqsave(&scr_lock, flags);
++	spin_lock_irqsave(&src_lock, flags);
+ 	val = readl_relaxed(src_base + SRC_SCR);
+ 	val |= bit;
+ 	writel_relaxed(val, src_base + SRC_SCR);
+-	spin_unlock_irqrestore(&scr_lock, flags);
++	spin_unlock_irqrestore(&src_lock, flags);
+ 
+ 	timeout = jiffies + msecs_to_jiffies(1000);
+ 	while (readl(src_base + SRC_SCR) & bit) {
+@@ -82,50 +84,14 @@ static const struct reset_control_ops imx_src_ops = {
+ 	.reset = imx_src_reset_module,
+ };
+ 
+-static void imx_gpcv2_set_m_core_pgc(bool enable, u32 offset)
+-{
+-	writel_relaxed(enable, gpc_base + offset);
+-}
+-
+-/*
+- * The motivation for bringing up the second i.MX7D core inside the kernel
+- * is that legacy vendor bootloaders usually do not implement PSCI support.
+- * This is a significant blocker for systems in the field that are running old
+- * bootloader versions to upgrade to a modern mainline kernel version, as only
+- * one CPU of the i.MX7D would be brought up.
+- * Bring up the second i.MX7D core inside the kernel to make the migration
+- * path to mainline kernel easier for the existing iMX7D users.
+- */
+-void imx_gpcv2_set_core1_pdn_pup_by_software(bool pdn)
+-{
+-	u32 reg = pdn ? GPC_CPU_PGC_SW_PDN_REQ : GPC_CPU_PGC_SW_PUP_REQ;
+-	u32 val, pup;
+-	int ret;
+-
+-	imx_gpcv2_set_m_core_pgc(true, GPC_PGC_C1);
+-	val = readl_relaxed(gpc_base + reg);
+-	val |= BM_CPU_PGC_SW_PDN_PUP_REQ_CORE1_A7;
+-	writel_relaxed(val, gpc_base + reg);
+-
+-	ret = readl_relaxed_poll_timeout_atomic(gpc_base + reg, pup,
+-				!(pup & BM_CPU_PGC_SW_PDN_PUP_REQ_CORE1_A7),
+-				5, 1000000);
+-	if (ret < 0) {
+-		pr_err("i.MX7D: CORE1_A7 power up timeout\n");
+-		val &= ~BM_CPU_PGC_SW_PDN_PUP_REQ_CORE1_A7;
+-		writel_relaxed(val, gpc_base + reg);
+-	}
+-
+-	imx_gpcv2_set_m_core_pgc(false, GPC_PGC_C1);
+-}
+-
+ void imx_enable_cpu(int cpu, bool enable)
+ {
+ 	u32 mask, val;
+ 
+ 	cpu = cpu_logical_map(cpu);
+-	spin_lock(&scr_lock);
+-	if (gpr_v2) {
++	spin_lock(&src_lock);
++	if (cpu_is_imx7d()) {
++		/* enable core */
+ 		if (enable)
+ 			imx_gpcv2_set_core1_pdn_pup_by_software(false);
+ 
+@@ -140,26 +106,42 @@ void imx_enable_cpu(int cpu, bool enable)
+ 		val |= 1 << (BP_SRC_SCR_CORE1_RST + cpu - 1);
+ 		writel_relaxed(val, src_base + SRC_SCR);
+ 	}
+-	spin_unlock(&scr_lock);
++		spin_unlock(&src_lock);
+ }
+ 
+ void imx_set_cpu_jump(int cpu, void *jump_addr)
+ {
++	spin_lock(&src_lock);
+ 	cpu = cpu_logical_map(cpu);
+-	writel_relaxed(__pa_symbol(jump_addr),
+-		       src_base + SRC_GPR1(gpr_v2) + cpu * 8);
++	if (cpu_is_imx7d())
++		writel_relaxed(__pa_symbol(jump_addr),
++			src_base + SRC_GPR1_V2 + cpu * 8);
++	else
++		writel_relaxed(__pa_symbol(jump_addr),
++			src_base + SRC_GPR1 + cpu * 8);
++	spin_unlock(&src_lock);
+ }
+ 
+ u32 imx_get_cpu_arg(int cpu)
+ {
+ 	cpu = cpu_logical_map(cpu);
+-	return readl_relaxed(src_base + SRC_GPR1(gpr_v2) + cpu * 8 + 4);
++	if (cpu_is_imx7d())
++		return readl_relaxed(src_base + SRC_GPR1_V2
++			+ cpu * 8 + 4);
++	else
++		return readl_relaxed(src_base + SRC_GPR1
++			+ cpu * 8 + 4);
+ }
+ 
+ void imx_set_cpu_arg(int cpu, u32 arg)
+ {
+ 	cpu = cpu_logical_map(cpu);
+-	writel_relaxed(arg, src_base + SRC_GPR1(gpr_v2) + cpu * 8 + 4);
++	if (cpu_is_imx7d())
++		writel_relaxed(arg, src_base + SRC_GPR1_V2
++			+ cpu * 8 + 4);
++	else
++		writel_relaxed(arg, src_base + SRC_GPR1
++			+ cpu * 8 + 4);
+ }
+ 
+ void __init imx_src_init(void)
+@@ -168,46 +150,41 @@ void __init imx_src_init(void)
+ 	u32 val;
+ 
+ 	np = of_find_compatible_node(NULL, NULL, "fsl,imx51-src");
+-	if (!np)
+-		return;
++	if (!np) {
++		np = of_find_compatible_node(NULL, NULL, "fsl,imx7d-src");
++		if (!np)
++			return;
++	}
++
+ 	src_base = of_iomap(np, 0);
+-	of_node_put(np);
+ 	WARN_ON(!src_base);
+ 
++	if (cpu_is_imx7d()) {
++		val = readl_relaxed(src_base + SRC_M4RCR);
++		if (((val & BIT(3)) == BIT(3)) && !(val & BIT(0)))
++			m4_is_enabled = true;
++		else
++			m4_is_enabled = false;
++		return;
++	}
++
+ 	/*
+ 	 * force warm reset sources to generate cold reset
+ 	 * for a more reliable restart
+ 	 */
+-	spin_lock(&scr_lock);
++	spin_lock(&src_lock);
+ 	val = readl_relaxed(src_base + SRC_SCR);
+-	val &= ~(1 << BP_SRC_SCR_WARM_RESET_ENABLE);
+-	writel_relaxed(val, src_base + SRC_SCR);
+-	spin_unlock(&scr_lock);
+-}
+ 
+-void __init imx7_src_init(void)
+-{
+-	struct device_node *np;
++	/* bit 4 is m4c_non_sclr_rst on i.MX6SX */
++	if (cpu_is_imx6sx() && ((val &
++		(1 << BP_SRC_SCR_SW_OPEN_VG_RST)) == 0))
++		m4_is_enabled = true;
++	else
++		m4_is_enabled = false;
+ 
+-	gpr_v2 = true;
+-
+-	np = of_find_compatible_node(NULL, NULL, "fsl,imx7d-src");
+-	if (!np)
+-		return;
+-
+-	src_base = of_iomap(np, 0);
+-	of_node_put(np);
+-	if (!src_base)
+-		return;
+-
+-	np = of_find_compatible_node(NULL, NULL, "fsl,imx7d-gpc");
+-	if (!np)
+-		return;
+-
+-	gpc_base = of_iomap(np, 0);
+-	of_node_put(np);
+-	if (!gpc_base)
+-		return;
++	val &= ~(1 << BP_SRC_SCR_WARM_RESET_ENABLE);
++	writel_relaxed(val, src_base + SRC_SCR);
++	spin_unlock(&src_lock);
+ }
+ 
+ static const struct of_device_id imx_src_dt_ids[] = {
+diff --git a/drivers/dma-buf/dma-buf.c b/drivers/dma-buf/dma-buf.c
+index ec3f5edd8..afb8c1c50 100644
+--- a/drivers/dma-buf/dma-buf.c
++++ b/drivers/dma-buf/dma-buf.c
+@@ -16,7 +16,6 @@
+ #include <linux/dma-buf.h>
+ #include <linux/dma-fence.h>
+ #include <linux/dma-fence-unwrap.h>
+-#include <linux/dma-map-ops.h>
+ #include <linux/anon_inodes.h>
+ #include <linux/export.h>
+ #include <linux/debugfs.h>
+@@ -28,7 +27,6 @@
+ #include <linux/mm.h>
+ #include <linux/mount.h>
+ #include <linux/pseudo_fs.h>
+-#include <linux/device.h>
+ 
+ #include <uapi/linux/dma-buf.h>
+ #include <uapi/linux/magic.h>
+@@ -466,36 +464,6 @@ static long dma_buf_ioctl(struct file *file,
+ 	dmabuf = file->private_data;
+ 
+ 	switch (cmd) {
+-	case DMA_BUF_IOCTL_PHYS: {
+-		struct dma_buf_attachment *attachment = NULL;
+-		struct sg_table *sgt = NULL;
+-		unsigned long phys = 0;
+-		struct device dev;
+-
+-		if (!dmabuf || IS_ERR(dmabuf)) {
+-			return -EFAULT;
+-		}
+-		memset(&dev, 0, sizeof(dev));
+-		device_initialize(&dev);
+-		dev.coherent_dma_mask = DMA_BIT_MASK(64);
+-		dev.dma_mask = &dev.coherent_dma_mask;
+-		arch_setup_dma_ops(&dev, false);
+-		attachment = dma_buf_attach(dmabuf, &dev);
+-		if (!attachment || IS_ERR(attachment)) {
+-			return -EFAULT;
+-		}
+-
+-		sgt = dma_buf_map_attachment(attachment, DMA_BIDIRECTIONAL);
+-		if (sgt && !IS_ERR(sgt)) {
+-			phys = sg_dma_address(sgt->sgl);
+-			dma_buf_unmap_attachment(attachment, sgt,
+-					DMA_BIDIRECTIONAL);
+-		}
+-		dma_buf_detach(dmabuf, attachment);
+-		if (copy_to_user((void __user *) arg, &phys, sizeof(phys)))
+-			return -EFAULT;
+-		return 0;
+-	}
+ 	case DMA_BUF_IOCTL_SYNC:
+ 		if (copy_from_user(&sync, (void __user *) arg, sizeof(sync)))
+ 			return -EFAULT;
+diff --git a/drivers/dma/fsl-edma-common.h b/drivers/dma/fsl-edma-common.h
+index 3b4017a03..fe8f103d4 100644
+--- a/drivers/dma/fsl-edma-common.h
++++ b/drivers/dma/fsl-edma-common.h
+@@ -43,9 +43,6 @@
+ #define EDMA_TCD_CSR_ACTIVE		BIT(6)
+ #define EDMA_TCD_CSR_DONE		BIT(7)
+ 
+-#define EDMA_CH_MATTR_RCACHE		GENMASK(3, 0)
+-#define EDMA_CH_MATTR_WCACHE		GENMASK(7, 4)
+-
+ #define EDMA_V3_TCD_NBYTES_MLOFF_NBYTES(x) ((x) & GENMASK(9, 0))
+ #define EDMA_V3_TCD_NBYTES_MLOFF(x)        (x << 10)
+ #define EDMA_V3_TCD_NBYTES_DMLOE           (1 << 30)
+@@ -163,10 +160,10 @@ struct fsl_edma_chan {
+ 	u32				dma_dev_size;
+ 	enum dma_data_direction		dma_dir;
+ 	char				chan_name[32];
+-	char				errirq_name[36];
+ 	void __iomem			*tcd;
+ 	void __iomem			*mux_addr;
+ 	u32				real_count;
++	struct work_struct		issue_worker;
+ 	struct platform_device		*pdev;
+ 	struct device			*pd_dev;
+ 	struct device_link		*pd_dev_link;
+@@ -175,13 +172,10 @@ struct fsl_edma_chan {
+ 	int                             priority;
+ 	int				hw_chanid;
+ 	int				txirq;
+-	int				errirq;
+ 	irqreturn_t			(*irq_handler)(int irq, void *dev_id);
+-	irqreturn_t			(*errirq_handler)(int irq, void *dev_id);
+ 	bool				is_rxchan;
+ 	bool				is_remote;
+ 	bool				is_multi_fifo;
+-	u32				chn_real_count;
+ };
+ 
+ struct fsl_edma_desc {
+@@ -193,11 +187,6 @@ struct fsl_edma_desc {
+ 	struct fsl_edma_sw_tcd		tcd[];
+ };
+ 
+-struct fsl_edma3_reg_save {
+-	u32 csr;
+-	u32 sbr;
+-};
+-
+ #define FSL_EDMA_DRV_HAS_DMACLK		BIT(0)
+ #define FSL_EDMA_DRV_MUX_SWAP		BIT(1)
+ #define FSL_EDMA_DRV_CONFIG32		BIT(2)
+@@ -217,20 +206,6 @@ struct fsl_edma3_reg_save {
+ /* Need clean CHn_CSR DONE before enable TCD's MAJORELINK */
+ #define FSL_EDMA_DRV_CLEAR_DONE_E_LINK	BIT(14)
+ #define FSL_EDMA_DRV_TCD64		BIT(15)
+-#define FSL_EDMA_DRV_HAS_MPCLK         BIT(16)
+-#define FSL_EDMA_DRV_ERRIRQ_SHARE       BIT(17)
+-
+-#define EDMA_CH_ERR_DBE                 BIT(0)
+-#define EDMA_CH_ERR_SBE                 BIT(1)
+-#define EDMA_CH_ERR_SGE                 BIT(2)
+-#define EDMA_CH_ERR_NCE                 BIT(3)
+-#define EDMA_CH_ERR_DOE                 BIT(4)
+-#define EDMA_CH_ERR_DAE                 BIT(5)
+-#define EDMA_CH_ERR_SOE                 BIT(6)
+-#define EDMA_CH_ERR_SAE                 BIT(7)
+-#define EDMA_CH_ERR_ECX                 BIT(8)
+-#define EDMA_CH_ERR_UCE                 BIT(9)
+-#define EDMA_CH_ERR                     BIT(31)
+ 
+ #define FSL_EDMA_DRV_EDMA3	(FSL_EDMA_DRV_SPLIT_REG |	\
+ 				 FSL_EDMA_DRV_BUS_8BYTE |	\
+@@ -267,12 +242,8 @@ struct fsl_edma_engine {
+ 	u32			n_chans;
+ 	int			txirq;
+ 	int			errirq;
+-	int                     txirq_count;
+-	#define MAX_CHAN_NUM    64
+ 	bool			big_endian;
+-	bool			dma_coherent;
+ 	struct edma_regs	regs;
+-	struct fsl_edma3_reg_save edma_save_regs[MAX_CHAN_NUM];
+ 	u64			chan_masked;
+ 	struct fsl_edma_chan	chans[] __counted_by(n_chans);
+ };
+@@ -498,7 +469,6 @@ int fsl_edma_pause(struct dma_chan *chan);
+ int fsl_edma_resume(struct dma_chan *chan);
+ int fsl_edma_slave_config(struct dma_chan *chan,
+ 				 struct dma_slave_config *cfg);
+-void fsl_edma_get_realcnt(struct fsl_edma_chan *fsl_chan);
+ enum dma_status fsl_edma_tx_status(struct dma_chan *chan,
+ 		dma_cookie_t cookie, struct dma_tx_state *txstate);
+ struct dma_async_tx_descriptor *fsl_edma_prep_dma_cyclic(
+@@ -514,11 +484,9 @@ struct dma_async_tx_descriptor *fsl_edma_prep_memcpy(
+ 		size_t len, unsigned long flags);
+ void fsl_edma_xfer_desc(struct fsl_edma_chan *fsl_chan);
+ void fsl_edma_issue_pending(struct dma_chan *chan);
+-void fsl_edma_issue_work(struct work_struct *work);
+ int fsl_edma_alloc_chan_resources(struct dma_chan *chan);
+ void fsl_edma_free_chan_resources(struct dma_chan *chan);
+ void fsl_edma_cleanup_vchan(struct dma_device *dmadev);
+ void fsl_edma_setup_regs(struct fsl_edma_engine *edma);
+-void fsl_edma_set_tcd_regs(struct fsl_edma_chan *fsl_chan, void *tcd);
+ 
+ #endif /* _FSL_EDMA_COMMON_H_ */
+diff --git a/drivers/mfd/Kconfig b/drivers/mfd/Kconfig
+index f08b8009e..891dff939 100644
+--- a/drivers/mfd/Kconfig
++++ b/drivers/mfd/Kconfig
+@@ -2426,5 +2426,24 @@ config MFD_RSMU_SPI
+ 	  Additional drivers must be enabled in order to use the functionality
+ 	  of the device.
+ 
++config MFD_DUET_MAX77696
++	tristate "MAX77696 PMIC on the Kindle Oasis"
++	depends on I2C
++	select MFD_CORE
++	select REGMAP_I2C
++	select REGMAP_IRQ
++
++config DUET_MAX77696_CELLS
++	tristate "Kindle Oasis MAX77696 power key, charger status, front light"
++	depends on MFD_DUET_MAX77696 && INPUT && POWER_SUPPLY && BACKLIGHT_CLASS_DEVICE
++
++config DUET_MAX77696_ADC
++	bool "Kindle Oasis MAX77696 display thermistor"
++	depends on MFD_DUET_MAX77696=y
++
++config DUET_MAX77696_I2C
++	tristate "Kindle Oasis MAX77696 RTC and USB detector"
++	depends on MFD_DUET_MAX77696 && RTC_CLASS && MFD_SYSCON
++
+ endmenu
+ endif
+diff --git a/drivers/mfd/max77696-duet-cells.c b/drivers/mfd/max77696-duet-cells.c
+index 4d83f2a9f..5f2df1feb 100644
+--- a/drivers/mfd/max77696-duet-cells.c
++++ b/drivers/mfd/max77696-duet-cells.c
+@@ -178,7 +178,7 @@ static const struct power_supply_desc charger_desc = {
+ 	.get_property = charger_get,
+ };
+ 
+-static char *charger_supplied_to[] = { "battery" };
++static char *charger_supplied_to[] = { "battery", "max170xx_battery" };
+ 
+ static int charger_probe(struct platform_device *pdev)
+ {
+diff --git a/drivers/net/phy/phy-core.c b/drivers/net/phy/phy-core.c
+index 647410840..1f98b6a96 100644
+--- a/drivers/net/phy/phy-core.c
++++ b/drivers/net/phy/phy-core.c
+@@ -13,7 +13,7 @@
+  */
+ const char *phy_speed_to_str(int speed)
+ {
+-	BUILD_BUG_ON_MSG(__ETHTOOL_LINK_MODE_MASK_NBITS != 105,
++	BUILD_BUG_ON_MSG(__ETHTOOL_LINK_MODE_MASK_NBITS != 103,
+ 		"Enum ethtool_link_mode_bit_indices and phylib are out of sync. "
+ 		"If a speed or mode has been added please update phy_speed_to_str "
+ 		"and the PHY settings array.\n");
+@@ -123,7 +123,6 @@ int phy_interface_num_ports(phy_interface_t interface)
+ 	case PHY_INTERFACE_MODE_RTBI:
+ 	case PHY_INTERFACE_MODE_XGMII:
+ 	case PHY_INTERFACE_MODE_XLGMII:
+-	case PHY_INTERFACE_MODE_40GKR4:
+ 	case PHY_INTERFACE_MODE_MOCA:
+ 	case PHY_INTERFACE_MODE_TRGMII:
+ 	case PHY_INTERFACE_MODE_USXGMII:
+@@ -134,13 +133,11 @@ int phy_interface_num_ports(phy_interface_t interface)
+ 	case PHY_INTERFACE_MODE_5GBASER:
+ 	case PHY_INTERFACE_MODE_10GBASER:
+ 	case PHY_INTERFACE_MODE_25GBASER:
+-	case PHY_INTERFACE_MODE_25GKR:
+ 	case PHY_INTERFACE_MODE_10GKR:
+ 	case PHY_INTERFACE_MODE_100BASEX:
+ 	case PHY_INTERFACE_MODE_RXAUI:
+ 	case PHY_INTERFACE_MODE_XAUI:
+ 	case PHY_INTERFACE_MODE_1000BASEKX:
+-	case PHY_INTERFACE_MODE_2500SGMII:
+ 		return 1;
+ 	case PHY_INTERFACE_MODE_QSGMII:
+ 	case PHY_INTERFACE_MODE_QUSGMII:
+diff --git a/drivers/power/supply/Makefile b/drivers/power/supply/Makefile
+index 6673860ff..e6f138ead 100644
+--- a/drivers/power/supply/Makefile
++++ b/drivers/power/supply/Makefile
+@@ -117,3 +117,5 @@ obj-$(CONFIG_CHARGER_SURFACE)	+= surface_charger.o
+ obj-$(CONFIG_BATTERY_UG3105)	+= ug3105_battery.o
+ obj-$(CONFIG_CHARGER_QCOM_SMB2)	+= qcom_smbx.o
+ obj-$(CONFIG_FUEL_GAUGE_MM8013)	+= mm8013.o
++
++obj-$(CONFIG_POWER_SODA_DUET) += soda-duet.o
+diff --git a/drivers/regulator/Kconfig b/drivers/regulator/Kconfig
+index b2201d1bd..e6bab7b26 100644
+--- a/drivers/regulator/Kconfig
++++ b/drivers/regulator/Kconfig
+@@ -1721,4 +1721,12 @@ config REGULATOR_QCOM_LABIBB
+ 	  boost regulator and IBB can be used as a negative boost regulator
+ 	  for LCD display panel.
+ 
++config REGULATOR_DUET_MAX77696
++	tristate "Kindle Oasis MAX77696 bucks, LDOs and load switches"
++	depends on MFD_DUET_MAX77696
++
++config REGULATOR_DUET_MAX77696_EPD
++	tristate "Kindle Oasis MAX77696 EPD power (probe)"
++	depends on MFD_DUET_MAX77696
++
+ endif
+diff --git a/drivers/usb/chipidea/bits.h b/drivers/usb/chipidea/bits.h
+index cf8dbd586..b1540ce93 100644
+--- a/drivers/usb/chipidea/bits.h
++++ b/drivers/usb/chipidea/bits.h
+@@ -70,9 +70,6 @@
+ #define PORTSC_FPR            BIT(6)
+ #define PORTSC_SUSP           BIT(7)
+ #define PORTSC_HSP            BIT(9)
+-#define PORTSC_LS             (BIT(11) | BIT(10))
+-#define PORTSC_LS_J           BIT(11)
+-#define PORTSC_LS_K           BIT(10)
+ #define PORTSC_PP             BIT(12)
+ #define PORTSC_PTC            (0x0FUL << 16)
+ #define PORTSC_WKCN           BIT(20)
+@@ -81,7 +78,6 @@
+ #define PORTSC_PFSC           BIT(24)
+ #define PORTSC_PTS(d)						\
+ 	(u32)((((d) & 0x3) << 30) | (((d) & 0x4) ? BIT(25) : 0))
+-#define PORT_SPEED_LOW(d)     ((((d) >> 26) & 0x3) == 1)
+ #define PORTSC_PTW            BIT(28)
+ #define PORTSC_STS            BIT(29)
+ 
+diff --git a/drivers/usb/chipidea/ci.h b/drivers/usb/chipidea/ci.h
+index a6c3c4222..97437de52 100644
+--- a/drivers/usb/chipidea/ci.h
++++ b/drivers/usb/chipidea/ci.h
+@@ -492,5 +492,4 @@ void ci_platform_configure(struct ci_hdrc *ci);
+ void dbg_create_files(struct ci_hdrc *ci);
+ 
+ void dbg_remove_files(struct ci_hdrc *ci);
+-void ci_hdrc_enter_lpm(struct ci_hdrc *ci, bool enable);
+ #endif	/* __DRIVERS_USB_CHIPIDEA_CI_H */
+diff --git a/drivers/usb/chipidea/ci_hdrc_imx.c b/drivers/usb/chipidea/ci_hdrc_imx.c
+index 1a4458208..2174f6e1f 100644
+--- a/drivers/usb/chipidea/ci_hdrc_imx.c
++++ b/drivers/usb/chipidea/ci_hdrc_imx.c
+@@ -15,7 +15,6 @@
+ #include <linux/clk.h>
+ #include <linux/pinctrl/consumer.h>
+ #include <linux/pm_qos.h>
+-#include <linux/busfreq-imx.h>
+ 
+ #include "ci.h"
+ #include "ci_hdrc_imx.h"
+@@ -99,12 +98,9 @@ struct ci_hdrc_imx_data {
+ 	struct clk *clk;
+ 	struct clk *clk_wakeup;
+ 	struct imx_usbmisc_data *usbmisc_data;
+-	/* wakeup interrupt*/
+-	int irq;
+ 	bool supports_runtime_pm;
+ 	bool override_phy_control;
+ 	bool in_lpm;
+-	bool wakeup_int;
+ 	struct pinctrl *pinctrl;
+ 	struct pinctrl_state *pinctrl_hsic_active;
+ 	struct regulator *hsic_pad_regulator;
+@@ -333,12 +329,6 @@ static int ci_hdrc_imx_notify_event(struct ci_hdrc *ci, unsigned int event)
+ 		if (ci->usb_phy)
+ 			schedule_work(&ci->usb_phy->chg_work);
+ 		break;
+-	case CI_HDRC_CONTROLLER_PULLUP_EVENT:
+-		if (ci->role == CI_ROLE_GADGET &&
+-		    ci->gadget.speed == USB_SPEED_HIGH)
+-			imx_usbmisc_pullup(data->usbmisc_data,
+-					   ci->gadget.connected);
+-		break;
+ 	default:
+ 		break;
+ 	}
+@@ -346,25 +336,6 @@ static int ci_hdrc_imx_notify_event(struct ci_hdrc *ci, unsigned int event)
+ 	return ret;
+ }
+ 
+-static irqreturn_t ci_wakeup_irq_handler(int irq, void *data)
+-{
+-	struct platform_device *pdev = data;
+-	struct ci_hdrc_imx_data *imx_data = platform_get_drvdata(pdev);
+-
+-	if (imx_data->in_lpm) {
+-		if (imx_data->wakeup_int)
+-			return IRQ_HANDLED;
+-
+-		disable_irq_nosync(irq);
+-		imx_data->wakeup_int = true;
+-		pm_runtime_resume(&imx_data->ci_pdev->dev);
+-
+-		return IRQ_HANDLED;
+-	}
+-
+-	return IRQ_NONE;
+-}
+-
+ static void ci_hdrc_imx_disable_regulator(void *arg)
+ {
+ 	struct ci_hdrc_imx_data *data = arg;
+@@ -473,7 +444,6 @@ static int ci_hdrc_imx_probe(struct platform_device *pdev)
+ 	if (pdata.flags & CI_HDRC_PMQOS)
+ 		cpu_latency_qos_add_request(&data->pm_qos_req, 0);
+ 
+-	request_bus_freq(BUS_FREQ_HIGH);
+ 	ret = imx_get_clks(dev);
+ 	if (ret)
+ 		goto qos_remove_request;
+@@ -524,15 +494,6 @@ static int ci_hdrc_imx_probe(struct platform_device *pdev)
+ 	if (pdata.flags & CI_HDRC_SUPPORTS_RUNTIME_PM)
+ 		data->supports_runtime_pm = true;
+ 
+-	data->irq = platform_get_irq_optional(pdev, 1);
+-	if (data->irq > 0) {
+-		ret = devm_request_threaded_irq(dev, data->irq,
+-				NULL, ci_wakeup_irq_handler,
+-				IRQF_ONESHOT, "ci_imx_wakeup", pdev);
+-		if (ret)
+-			goto err_clk;
+-	}
+-
+ 	ret = imx_usbmisc_init(data->usbmisc_data);
+ 	if (ret) {
+ 		dev_err(dev, "usbmisc init failed, ret=%d\n", ret);
+@@ -587,7 +548,6 @@ static int ci_hdrc_imx_probe(struct platform_device *pdev)
+ err_wakeup_clk:
+ 	imx_disable_unprepare_clks(dev);
+ qos_remove_request:
+-	release_bus_freq(BUS_FREQ_HIGH);
+ 	if (pdata.flags & CI_HDRC_PMQOS)
+ 		cpu_latency_qos_remove_request(&data->pm_qos_req);
+ 	data->ci_pdev = NULL;
+@@ -613,7 +573,6 @@ static void ci_hdrc_imx_remove(struct platform_device *pdev)
+ 	if (data->ci_pdev) {
+ 		imx_disable_unprepare_clks(&pdev->dev);
+ 		clk_disable_unprepare(data->clk_wakeup);
+-		release_bus_freq(BUS_FREQ_HIGH);
+ 		if (data->plat_data->flags & CI_HDRC_PMQOS)
+ 			cpu_latency_qos_remove_request(&data->pm_qos_req);
+ 	}
+@@ -643,7 +602,6 @@ static int imx_controller_suspend(struct device *dev,
+ 	}
+ 
+ 	imx_disable_unprepare_clks(dev);
+-	release_bus_freq(BUS_FREQ_HIGH);
+ 	if (data->plat_data->flags & CI_HDRC_PMQOS)
+ 		cpu_latency_qos_remove_request(&data->pm_qos_req);
+ 
+@@ -660,13 +618,14 @@ static int imx_controller_resume(struct device *dev,
+ 
+ 	dev_dbg(dev, "at %s\n", __func__);
+ 
+-	if (!data->in_lpm)
++	if (!data->in_lpm) {
++		WARN_ON(1);
+ 		return 0;
++	}
+ 
+ 	if (data->plat_data->flags & CI_HDRC_PMQOS)
+ 		cpu_latency_qos_add_request(&data->pm_qos_req, 0);
+ 
+-	request_bus_freq(BUS_FREQ_HIGH);
+ 	ret = imx_prepare_enable_clks(dev);
+ 	if (ret)
+ 		return ret;
+@@ -680,11 +639,6 @@ static int imx_controller_resume(struct device *dev,
+ 		goto clk_disable;
+ 	}
+ 
+-	if (data->wakeup_int) {
+-		data->wakeup_int = false;
+-		enable_irq(data->irq);
+-	}
+-
+ 	return 0;
+ 
+ clk_disable:
+@@ -707,10 +661,6 @@ static int ci_hdrc_imx_suspend(struct device *dev)
+ 		return ret;
+ 
+ 	pinctrl_pm_select_sleep_state(dev);
+-
+-	if (device_may_wakeup(dev))
+-		enable_irq_wake(data->irq);
+-
+ 	return ret;
+ }
+ 
+@@ -719,9 +669,6 @@ static int ci_hdrc_imx_resume(struct device *dev)
+ 	struct ci_hdrc_imx_data *data = dev_get_drvdata(dev);
+ 	int ret;
+ 
+-	if (device_may_wakeup(dev))
+-		disable_irq_wake(data->irq);
+-
+ 	pinctrl_pm_select_default_state(dev);
+ 	ret = imx_controller_resume(dev, PMSG_RESUME);
+ 	if (!ret && data->supports_runtime_pm) {
+@@ -737,8 +684,10 @@ static int ci_hdrc_imx_runtime_suspend(struct device *dev)
+ {
+ 	struct ci_hdrc_imx_data *data = dev_get_drvdata(dev);
+ 
+-	if (data->in_lpm)
++	if (data->in_lpm) {
++		WARN_ON(1);
+ 		return 0;
++	}
+ 
+ 	return imx_controller_suspend(dev, PMSG_AUTO_SUSPEND);
+ }
+diff --git a/drivers/usb/chipidea/ci_hdrc_imx.h b/drivers/usb/chipidea/ci_hdrc_imx.h
+index cb95c84d0..88b8da79d 100644
+--- a/drivers/usb/chipidea/ci_hdrc_imx.h
++++ b/drivers/usb/chipidea/ci_hdrc_imx.h
+@@ -37,6 +37,5 @@ int imx_usbmisc_hsic_set_connect(struct imx_usbmisc_data *data);
+ int imx_usbmisc_charger_detection(struct imx_usbmisc_data *data, bool connect);
+ int imx_usbmisc_suspend(struct imx_usbmisc_data *data, bool wakeup);
+ int imx_usbmisc_resume(struct imx_usbmisc_data *data, bool wakeup);
+-int imx_usbmisc_pullup(struct imx_usbmisc_data *data, bool on);
+ 
+ #endif /* __DRIVER_USB_CHIPIDEA_CI_HDRC_IMX_H */
+diff --git a/drivers/usb/chipidea/host.c b/drivers/usb/chipidea/host.c
+index 386926a6c..0cce19208 100644
+--- a/drivers/usb/chipidea/host.c
++++ b/drivers/usb/chipidea/host.c
+@@ -23,7 +23,6 @@
+ 
+ static struct hc_driver __read_mostly ci_ehci_hc_driver;
+ static int (*orig_bus_suspend)(struct usb_hcd *hcd);
+-static int (*orig_bus_resume)(struct usb_hcd *hcd);
+ 
+ struct ehci_ci_priv {
+ 	struct regulator *reg_vbus;
+@@ -250,21 +249,15 @@ static int ci_ehci_hub_control(
+ 	struct ehci_hcd	*ehci = hcd_to_ehci(hcd);
+ 	unsigned int	ports = HCS_N_PORTS(ehci->hcs_params);
+ 	u32 __iomem	*status_reg;
+-	u32		temp, port_index, suspend_line_state;
++	u32		temp, port_index;
+ 	unsigned long	flags;
+ 	int		retval = 0;
+ 	bool		done = false;
+ 	struct device *dev = hcd->self.controller;
+ 	struct ci_hdrc *ci = dev_get_drvdata(dev);
+ 
+-	/*
+-	 * Avoid out-of-bounds values while calculating the port index
+-	 * from wIndex. The compiler doesn't like pointers to invalid
+-	 * addresses, even if they are never used.
+-	 */
+-	port_index = (wIndex - 1) & 0xff;
+-	if (port_index >= HCS_N_PORTS_MAX)
+-		port_index = 0;
++	port_index = wIndex & 0xff;
++	port_index -= (port_index > 0);
+ 	status_reg = &ehci->regs->port_status[port_index];
+ 
+ 	spin_lock_irqsave(&ehci->lock, flags);
+@@ -300,17 +293,6 @@ static int ci_ehci_hub_control(
+ 			PORT_SUSPEND, 5000))
+ 			ehci_err(ehci, "timeout waiting for SUSPEND\n");
+ 
+-		if (ci->platdata->flags & CI_HDRC_HOST_SUSP_PHY_LPM) {
+-			if (PORT_SPEED_LOW(temp))
+-				suspend_line_state = PORTSC_LS_K;
+-			else
+-				suspend_line_state = PORTSC_LS_J;
+-			if (!ehci_handshake(ehci, status_reg, PORTSC_LS,
+-					   suspend_line_state, 5000))
+-				ci_hdrc_enter_lpm(ci, true);
+-		}
+-
+-
+ 		if (ci->platdata->flags & CI_HDRC_IMX_IS_HSIC) {
+ 			if (ci->platdata->notify_event)
+ 				ci->platdata->notify_event(ci,
+@@ -321,14 +303,6 @@ static int ci_ehci_hub_control(
+ 			ehci_writel(ehci, temp, status_reg);
+ 		}
+ 
+-		spin_unlock_irqrestore(&ehci->lock, flags);
+-		if (ehci_port_speed(ehci, temp) ==
+-				USB_PORT_STAT_HIGH_SPEED && hcd->usb_phy) {
+-			/* notify the USB PHY */
+-			usb_phy_notify_suspend(hcd->usb_phy, USB_SPEED_HIGH);
+-		}
+-		spin_lock_irqsave(&ehci->lock, flags);
+-
+ 		set_bit(port_index, &ehci->suspended_ports);
+ 		goto done;
+ 	}
+@@ -342,14 +316,6 @@ static int ci_ehci_hub_control(
+ 		/* Make sure the resume has finished, it should be finished */
+ 		if (ehci_handshake(ehci, status_reg, PORT_RESUME, 0, 25000))
+ 			ehci_err(ehci, "timeout waiting for resume\n");
+-
+-		temp = ehci_readl(ehci, status_reg);
+-
+-		if (ehci_port_speed(ehci, temp) ==
+-				USB_PORT_STAT_HIGH_SPEED && hcd->usb_phy) {
+-			/* notify the USB PHY */
+-			usb_phy_notify_resume(hcd->usb_phy, USB_SPEED_HIGH);
+-		}
+ 	}
+ 
+ 	spin_unlock_irqrestore(&ehci->lock, flags);
+@@ -396,15 +362,6 @@ static int ci_ehci_bus_suspend(struct usb_hcd *hcd)
+ 			 * It needs a short delay between set RS bit and PHCD.
+ 			 */
+ 			usleep_range(150, 200);
+-			/*
+-			 * If a transaction is in progress, there may be
+-			 * a delay in suspending the port. Poll until the
+-			 * port is suspended.
+-			 */
+-			if (test_bit(port, &ehci->bus_suspended) &&
+-					ehci_handshake(ehci, reg, PORT_SUSPEND,
+-							PORT_SUSPEND, 5000))
+-				ehci_err(ehci, "timeout waiting for SUSPEND\n");
+ 			/*
+ 			 * Need to clear WKCN and WKOC for imx HSIC,
+ 			 * otherwise, there will be wakeup event.
+@@ -415,15 +372,6 @@ static int ci_ehci_bus_suspend(struct usb_hcd *hcd)
+ 				ehci_writel(ehci, tmp, reg);
+ 			}
+ 
+-			if (hcd->usb_phy && test_bit(port, &ehci->bus_suspended)
+-				&& (ehci_port_speed(ehci, portsc) ==
+-					USB_PORT_STAT_HIGH_SPEED))
+-				/*
+-				 * notify the USB PHY, it is for global
+-				 * suspend case.
+-				 */
+-				usb_phy_notify_suspend(hcd->usb_phy,
+-					USB_SPEED_HIGH);
+ 			break;
+ 		}
+ 	}
+@@ -516,36 +464,6 @@ static void ci_hdrc_host_resume(struct ci_hdrc *ci, bool power_lost)
+ }
+ #endif
+ 
+-static int ci_ehci_bus_resume(struct usb_hcd *hcd)
+-{
+-	struct ehci_hcd *ehci = hcd_to_ehci(hcd);
+-	int port;
+-
+-	int ret = orig_bus_resume(hcd);
+-
+-	if (ret)
+-		return ret;
+-
+-	port = HCS_N_PORTS(ehci->hcs_params);
+-	while (port--) {
+-		u32 __iomem *reg = &ehci->regs->port_status[port];
+-		u32 portsc = ehci_readl(ehci, reg);
+-		/*
+-		 * Notify PHY after resume signal has finished, it is
+-		 * for global suspend case.
+-		 */
+-		if (hcd->usb_phy
+-			&& test_bit(port, &ehci->bus_suspended)
+-			&& (portsc & PORT_CONNECT)
+-			&& (ehci_port_speed(ehci, portsc) ==
+-				USB_PORT_STAT_HIGH_SPEED))
+-			/* notify the USB PHY */
+-			usb_phy_notify_resume(hcd->usb_phy, USB_SPEED_HIGH);
+-	}
+-
+-	return 0;
+-}
+-
+ int ci_hdrc_host_init(struct ci_hdrc *ci)
+ {
+ 	struct ci_role_driver *rdrv;
+@@ -579,8 +497,6 @@ void ci_hdrc_host_driver_init(void)
+ {
+ 	ehci_init_driver(&ci_ehci_hc_driver, &ehci_ci_overrides);
+ 	orig_bus_suspend = ci_ehci_hc_driver.bus_suspend;
+-	orig_bus_resume = ci_ehci_hc_driver.bus_resume;
+-	ci_ehci_hc_driver.bus_resume = ci_ehci_bus_resume;
+ 	ci_ehci_hc_driver.bus_suspend = ci_ehci_bus_suspend;
+ 	ci_ehci_hc_driver.hub_control = ci_ehci_hub_control;
+ }
+diff --git a/drivers/usb/chipidea/usbmisc_imx.c b/drivers/usb/chipidea/usbmisc_imx.c
+index 879d249e2..173c78afd 100644
+--- a/drivers/usb/chipidea/usbmisc_imx.c
++++ b/drivers/usb/chipidea/usbmisc_imx.c
+@@ -139,22 +139,6 @@
+ #define MX6_USB_OTG_WAKEUP_BITS (MX6_BM_WAKEUP_ENABLE | MX6_BM_VBUS_WAKEUP | \
+ 				 MX6_BM_ID_WAKEUP | MX6SX_BM_DPDM_WAKEUP_EN)
+ 
+-/*
+- * HSIO Block Control Register
+- */
+-
+-#define BLKCTL_USB_WAKEUP_CTRL		0x0
+-#define BLKCTL_OTG_WAKE_ENABLE		BIT(31)
+-#define BLKCTL_OTG_VBUS_SOURCE_SESSVALID	BIT(4)
+-#define BLKCTL_OTG_ID_WAKEUP_EN		BIT(2)
+-#define BLKCTL_OTG_VBUS_WAKEUP_EN	BIT(1)
+-#define BLKCTL_OTG_DPDM_WAKEUP_EN	BIT(0)
+-
+-#define BLKCTL_WAKEUP_SOURCE		(BLKCTL_OTG_WAKE_ENABLE	   | \
+-					 BLKCTL_OTG_ID_WAKEUP_EN   | \
+-					 BLKCTL_OTG_VBUS_WAKEUP_EN | \
+-					 BLKCTL_OTG_DPDM_WAKEUP_EN)
+-
+ struct usbmisc_ops {
+ 	/* It's called once when probe a usb device */
+ 	int (*init)(struct imx_usbmisc_data *data);
+@@ -170,15 +154,11 @@ struct usbmisc_ops {
+ 	int (*charger_detection)(struct imx_usbmisc_data *data);
+ 	/* It's called when system resume from usb power lost */
+ 	int (*power_lost_check)(struct imx_usbmisc_data *data);
+-	/* It's called when device controller changed pullup status */
+-	void (*pullup)(struct imx_usbmisc_data *data, bool on);
+-	/* It's called during suspend/resume to save power */
+ 	void (*vbus_comparator_on)(struct imx_usbmisc_data *data, bool on);
+ };
+ 
+ struct imx_usbmisc {
+ 	void __iomem *base;
+-	void __iomem *blkctl;
+ 	spinlock_t lock;
+ 	const struct usbmisc_ops *ops;
+ };
+@@ -998,34 +978,6 @@ static int usbmisc_imx7ulp_init(struct imx_usbmisc_data *data)
+ 	return 0;
+ }
+ 
+-static void usbmisc_imx7d_pullup(struct imx_usbmisc_data *data, bool on)
+-{
+-	struct imx_usbmisc *usbmisc = dev_get_drvdata(data->dev);
+-	unsigned long flags;
+-	u32 val;
+-
+-	if (on)
+-		return;
+-
+-	spin_lock_irqsave(&usbmisc->lock, flags);
+-	val = readl(usbmisc->base + MX7D_USBNC_USB_CTRL2);
+-	val &= ~MX7D_USBNC_USB_CTRL2_OPMODE_OVERRIDE_MASK;
+-	val |= MX7D_USBNC_USB_CTRL2_OPMODE(1);
+-	val |= MX7D_USBNC_USB_CTRL2_OPMODE_OVERRIDE_EN;
+-	writel(val, usbmisc->base + MX7D_USBNC_USB_CTRL2);
+-	spin_unlock_irqrestore(&usbmisc->lock, flags);
+-
+-	/* Last for at least 1 micro-frame to let host see disconnect signal */
+-	usleep_range(125, 150);
+-
+-	spin_lock_irqsave(&usbmisc->lock, flags);
+-	val &= ~MX7D_USBNC_USB_CTRL2_OPMODE_OVERRIDE_MASK;
+-	val |= MX7D_USBNC_USB_CTRL2_OPMODE(0);
+-	val &= ~MX7D_USBNC_USB_CTRL2_OPMODE_OVERRIDE_EN;
+-	writel(val, usbmisc->base + MX7D_USBNC_USB_CTRL2);
+-	spin_unlock_irqrestore(&usbmisc->lock, flags);
+-}
+-
+ static int usbmisc_imx7d_power_lost_check(struct imx_usbmisc_data *data)
+ {
+ 	struct imx_usbmisc *usbmisc = dev_get_drvdata(data->dev);
+@@ -1064,78 +1016,6 @@ static int usbmisc_imx6sx_power_lost_check(struct imx_usbmisc_data *data)
+ 		return 0;
+ }
+ 
+-static u32 usbmisc_blkctl_wakeup_setting(struct imx_usbmisc_data *data)
+-{
+-	u32 wakeup_setting = BLKCTL_WAKEUP_SOURCE;
+-
+-	if (data->ext_id || data->available_role != USB_DR_MODE_OTG)
+-		wakeup_setting &= ~BLKCTL_OTG_ID_WAKEUP_EN;
+-
+-	if (data->ext_vbus || data->available_role == USB_DR_MODE_HOST)
+-		wakeup_setting &= ~BLKCTL_OTG_VBUS_WAKEUP_EN;
+-
+-	/* Selet session valid as VBUS wakeup source */
+-	wakeup_setting |= BLKCTL_OTG_VBUS_SOURCE_SESSVALID;
+-
+-	return wakeup_setting;
+-}
+-
+-static int usbmisc_imx95_set_wakeup(struct imx_usbmisc_data *data, bool enabled)
+-{
+-	struct imx_usbmisc *usbmisc = dev_get_drvdata(data->dev);
+-	unsigned long flags;
+-	u32 val;
+-
+-	spin_lock_irqsave(&usbmisc->lock, flags);
+-	val = readl(usbmisc->blkctl + BLKCTL_USB_WAKEUP_CTRL);
+-	val &= ~BLKCTL_WAKEUP_SOURCE;
+-
+-	if (enabled)
+-		val |= usbmisc_blkctl_wakeup_setting(data);
+-
+-	writel(val, usbmisc->blkctl + BLKCTL_USB_WAKEUP_CTRL);
+-	spin_unlock_irqrestore(&usbmisc->lock, flags);
+-
+-	return 0;
+-}
+-
+-static int usbmisc_imx95_init(struct imx_usbmisc_data *data)
+-{
+-	struct imx_usbmisc *usbmisc = dev_get_drvdata(data->dev);
+-	unsigned long flags;
+-	u32 reg;
+-
+-	if (data->index >= 1)
+-		return -EINVAL;
+-
+-	spin_lock_irqsave(&usbmisc->lock, flags);
+-	reg = readl(usbmisc->base);
+-	if (data->disable_oc) {
+-		reg |= MX6_BM_OVER_CUR_DIS;
+-	} else {
+-		reg &= ~MX6_BM_OVER_CUR_DIS;
+-
+-		/*
+-		 * If the polarity is not configured keep it as setup by the
+-		 * bootloader.
+-		 */
+-		if (data->oc_pol_configured && data->oc_pol_active_low)
+-			reg |= MX6_BM_OVER_CUR_POLARITY;
+-		else if (data->oc_pol_configured)
+-			reg &= ~MX6_BM_OVER_CUR_POLARITY;
+-	}
+-	/* If the polarity is not set keep it as setup by the bootlader */
+-	if (data->pwr_pol == 1)
+-		reg |= MX6_BM_PWR_POLARITY;
+-	writel(reg, usbmisc->base);
+-	spin_unlock_irqrestore(&usbmisc->lock, flags);
+-
+-	/* Will use HSIO blkctl wakeup as source, so disable usbmisc wakeup */
+-	usbmisc_imx7d_set_wakeup(data, false);
+-
+-	return 0;
+-}
+-
+ static const struct usbmisc_ops imx25_usbmisc_ops = {
+ 	.init = usbmisc_imx25_init,
+ 	.post = usbmisc_imx25_post,
+@@ -1177,7 +1057,6 @@ static const struct usbmisc_ops imx7d_usbmisc_ops = {
+ 	.set_wakeup = usbmisc_imx7d_set_wakeup,
+ 	.charger_detection = imx7d_charger_detection,
+ 	.power_lost_check = usbmisc_imx7d_power_lost_check,
+-	.pullup = usbmisc_imx7d_pullup,
+ 	.vbus_comparator_on = usbmisc_imx7d_vbus_comparator_on,
+ };
+ 
+@@ -1189,15 +1068,6 @@ static const struct usbmisc_ops imx7ulp_usbmisc_ops = {
+ 	.power_lost_check = usbmisc_imx7d_power_lost_check,
+ };
+ 
+-static const struct usbmisc_ops imx95_usbmisc_ops = {
+-	.init = usbmisc_imx95_init,
+-	.set_wakeup = usbmisc_imx95_set_wakeup,
+-	.charger_detection = imx7d_charger_detection,
+-	.power_lost_check = usbmisc_imx7d_power_lost_check,
+-	.pullup = usbmisc_imx7d_pullup,
+-	.vbus_comparator_on = usbmisc_imx7d_vbus_comparator_on,
+-};
+-
+ static inline bool is_imx53_usbmisc(struct imx_usbmisc_data *data)
+ {
+ 	struct imx_usbmisc *usbmisc = dev_get_drvdata(data->dev);
+@@ -1292,21 +1162,6 @@ int imx_usbmisc_charger_detection(struct imx_usbmisc_data *data, bool connect)
+ }
+ EXPORT_SYMBOL_GPL(imx_usbmisc_charger_detection);
+ 
+-int imx_usbmisc_pullup(struct imx_usbmisc_data *data, bool on)
+-{
+-	struct imx_usbmisc *usbmisc;
+-
+-	if (!data)
+-		return 0;
+-
+-	usbmisc = dev_get_drvdata(data->dev);
+-	if (usbmisc->ops->pullup)
+-		usbmisc->ops->pullup(data, on);
+-
+-	return 0;
+-}
+-EXPORT_SYMBOL_GPL(imx_usbmisc_pullup);
+-
+ int imx_usbmisc_suspend(struct imx_usbmisc_data *data, bool wakeup)
+ {
+ 	struct imx_usbmisc *usbmisc;
+@@ -1430,14 +1285,6 @@ static const struct of_device_id usbmisc_imx_dt_ids[] = {
+ 		.compatible = "fsl,imx7ulp-usbmisc",
+ 		.data = &imx7ulp_usbmisc_ops,
+ 	},
+-	{
+-		.compatible = "fsl,imx8ulp-usbmisc",
+-		.data = &imx7ulp_usbmisc_ops,
+-	},
+-	{
+-		.compatible = "fsl,imx95-usbmisc",
+-		.data = &imx95_usbmisc_ops,
+-	},
+ 	{ /* sentinel */ }
+ };
+ MODULE_DEVICE_TABLE(of, usbmisc_imx_dt_ids);
+@@ -1456,12 +1303,6 @@ static int usbmisc_imx_probe(struct platform_device *pdev)
+ 	if (IS_ERR(data->base))
+ 		return PTR_ERR(data->base);
+ 
+-	if (of_device_is_compatible(pdev->dev.of_node, "fsl,imx95-usbmisc")) {
+-		data->blkctl = devm_platform_ioremap_resource(pdev, 1);
+-		if (IS_ERR(data->blkctl))
+-			return PTR_ERR(data->blkctl);
+-	}
+-
+ 	data->ops = of_device_get_match_data(&pdev->dev);
+ 	platform_set_drvdata(pdev, data);
+ 
+diff --git a/net/ethtool/common.c b/net/ethtool/common.c
+index c094d0ae1..dd345efa1 100644
+--- a/net/ethtool/common.c
++++ b/net/ethtool/common.c
+@@ -210,13 +210,10 @@ const char link_mode_names[][ETH_GSTRING_LEN] = {
+ 	__DEFINE_LINK_MODE_NAME(10, T1S, Half),
+ 	__DEFINE_LINK_MODE_NAME(10, T1S_P2MP, Half),
+ 	__DEFINE_LINK_MODE_NAME(10, T1BRR, Full),
+-	__DEFINE_LINK_MODE_NAME(25000, CR_S, Full),
+-	__DEFINE_LINK_MODE_NAME(25000, KR_S, Full),
+ };
+ static_assert(ARRAY_SIZE(link_mode_names) == __ETHTOOL_LINK_MODE_MASK_NBITS);
+ 
+ #define __LINK_MODE_LANES_CR		1
+-#define __LINK_MODE_LANES_CR_S		1
+ #define __LINK_MODE_LANES_CR2		2
+ #define __LINK_MODE_LANES_CR4		4
+ #define __LINK_MODE_LANES_CR8		8
+@@ -225,7 +222,6 @@ static_assert(ARRAY_SIZE(link_mode_names) == __ETHTOOL_LINK_MODE_MASK_NBITS);
+ #define __LINK_MODE_LANES_DR4		4
+ #define __LINK_MODE_LANES_DR8		8
+ #define __LINK_MODE_LANES_KR		1
+-#define __LINK_MODE_LANES_KR_S		1
+ #define __LINK_MODE_LANES_KR2		2
+ #define __LINK_MODE_LANES_KR4		4
+ #define __LINK_MODE_LANES_KR8		8
+@@ -379,8 +375,6 @@ const struct link_mode_info link_mode_params[] = {
+ 	__DEFINE_LINK_MODE_PARAMS(10, T1S, Half),
+ 	__DEFINE_LINK_MODE_PARAMS(10, T1S_P2MP, Half),
+ 	__DEFINE_LINK_MODE_PARAMS(10, T1BRR, Full),
+-	__DEFINE_LINK_MODE_PARAMS(25000, CR_S, Full),
+-	__DEFINE_LINK_MODE_PARAMS(25000, KR_S, Full),
+ };
+ static_assert(ARRAY_SIZE(link_mode_params) == __ETHTOOL_LINK_MODE_MASK_NBITS);
+ 
+@@ -801,9 +795,3 @@ void ethtool_rxfh_context_lost(struct net_device *dev, u32 context_id)
+ 	kfree(ctx);
+ }
+ EXPORT_SYMBOL(ethtool_rxfh_context_lost);
+-
+-const char *ethtool_link_mode_str(enum ethtool_link_mode_bit_indices link_mode)
+-{
+-	return link_mode_names[link_mode];
+-}
+-EXPORT_SYMBOL(ethtool_link_mode_str);
+-- 
+2.47.3
+

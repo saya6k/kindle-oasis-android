@@ -13,4 +13,4 @@ Outputs:
 - `out/boot-dots.raw` — 5 x (144x28) strip frames for `epdc-dots` (x=464, y=586)
 
 The overlay artwork (`aosp-boot-overlay.png`) and dot strip (`aosp-boot-dots.png`) are our own drawings
-(generic cog icon, AOSP wordmark, Linux 4.9.337-duet+ text, five circles). No Android robot/trademark art.
+(generic cog icon, AOSP wordmark, Linux 6.12.123-duet text, five circles). No Android robot/trademark art.

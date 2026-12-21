@@ -34,7 +34,7 @@ ap.add_argument('--font-title', required=True)
 ap.add_argument('--font-regular', required=True)
 ap.add_argument('--out-dir', default='/tmp/splash_out')
 ap.add_argument('--android-version', default='Android 11')
-ap.add_argument('--kernel-version', default='Linux 4.9.337-duet+')
+ap.add_argument('--kernel-version', default='Linux 6.12.123-duet')
 ap.add_argument('--preview-dir', default='/tmp/splash_out')
 args = ap.parse_args()
 
