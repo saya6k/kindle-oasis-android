@@ -49,7 +49,7 @@ English: [README.en.md](README.en.md)
 
 ### 공개 빌드의 동작
 
-- 부팅 화면: 우리가 직접 그린 기어 아이콘 + `AOSP` + `Android 11 · Linux 6.12.123-duet` + RIDI 스타일 5원 로딩 애니메이션(흰 바탕). 순정 Amazon 스플래시를 쓰고 싶으면 아래 "BYOD 스플래시"를 참고하세요.
+- 부팅 화면: 우리가 직접 그린 기어 아이콘 + `AOSP` + `Android 11 · Linux 6.12.123-duet`(v1.0.1은 `Linux 4.9.337-duet+`) + RIDI 스타일 5원 로딩 애니메이션(흰 바탕). 순정 Amazon 스플래시를 쓰고 싶으면 아래 "BYOD 스플래시"를 참고하세요.
 - 전원 버튼 길게 누르기: Android 10 스타일의 우측 세로 흰 패널(`전원 끄기` / `다시 시작`), 배경 스크림·애니메이션·GC16 깜박임 없음.
 - E-Ink UI: 상단 상태 바 숨김, 하단 5버튼 내비게이션 바는 아래쪽 스와이프로만 표시, 빠른 설정 패널, 전면 조명 0~24, 파일 앱 애니메이션/스크림 제거 등.
 - 공개 런처에는 사전 Wi-Fi/SSH(순정 루트 라이브러리·Wi-Fi 자격증명·SSH 키 포함)가 들어 있지 않습니다. Android 자체 Wi-Fi 설정을 사용하세요. 부팅 후 셸이 필요하면 각자 빌드에서 `scripts/local-a11/a11-launcher.sh`(개발용)를 참고하세요.
@@ -91,7 +91,7 @@ AOSP 11(`RSV1.210329.107` / Android 11 기반)과 Linux 6.12.123(NXP `linux-imx`
 ## 라이선스
 
 - 이 저장소의 자체 코드와 문서: Apache-2.0 (`LICENSE`)
-- 부트 체인(`boot/`), 커널 패치(`patches/kernel/`), 런처/preinit(`scripts/local-a11/a10-init*`, `a11-launcher*.sh`, `epdc-*.c`): GPL-2.0-only
+- 부트 체인(`boot/`), 커널 패치(`patches/kernel/`), 런처/preinit(`scripts/local-a11/a10-init*`, `a11-launcher*.sh`, `footprint612.py`, `splash-kver.py`, `epdc-*.c`): GPL-2.0-only
 - 서드파티 구성 요소와 소스 제공: [THIRD_PARTY.md](THIRD_PARTY.md) / [THIRD_PARTY.en.md](THIRD_PARTY.en.md), 라이선스 전문은 `LICENSES/`
 - 기기별 Amazon/Broadcom 자산은 저장소에 없습니다.
 

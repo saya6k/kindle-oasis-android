@@ -15,12 +15,14 @@ python3 $K612/footprint612.py $KS $O $O/arch/arm/boot/dts/nxp/imx/imx6sl-duet.dt
 # initramfs (reuse k49 preinit assets + busybox + epdc tools)
 R=$W/rootfs
 mkdir -p $R/bin $R/proc $R/sys $R/dev $R/tmp $R/var/run
+# The EPDC tools build against this kernel's UAPI (mxcfb.h, pxp_dma.h).
+[ -d $K612/khdr/include ] || make -C $KS O=$O ARCH=arm INSTALL_HDR_PATH=$K612/khdr headers_install >/dev/null
 cp $K/busybox-1.36.1/busybox $R/bin/busybox
 ln -s busybox $R/bin/sh
-arm-linux-gnueabi-gcc -static -Os -Wall -Werror -idirafter $K/khdr/include $K/probe/epdc-test.c -o $R/bin/epdc-test
-arm-linux-gnueabi-gcc -static -Os -Wall -Werror -idirafter $K/khdr/include $K/probe/epdc-splash.c -o $R/bin/epdc-splash
+arm-linux-gnueabi-gcc -static -Os -Wall -Werror -idirafter $K612/khdr/include $K/probe/epdc-test.c -o $R/bin/epdc-test
+arm-linux-gnueabi-gcc -static -Os -Wall -Werror -idirafter $K612/khdr/include $K/probe/epdc-splash.c -o $R/bin/epdc-splash
 python3 $K612/splash-kver.py $K/probe/boot-splash.raw $R/boot-splash.raw $O/include/config/kernel.release $K612/Roboto-Regular.ttf
-arm-linux-gnueabi-gcc -static -Os -Wall -Werror -idirafter $K/khdr/include $K/probe/epdc-dots.c -o $R/bin/epdc-dots
+arm-linux-gnueabi-gcc -static -Os -Wall -Werror -idirafter $K612/khdr/include $K/probe/epdc-dots.c -o $R/bin/epdc-dots
 install -m 0644 $K/probe/boot-dots.raw $R/boot-dots.raw
 mkdir -p $R/lib/firmware-duet/brcm $R/usr/lib $R/usr/bin $R/usr/sbin
 cp $K/kindle-rootfs/fw/fw.bin $R/lib/firmware-duet/brcm/brcmfmac43430-sdio.bin
@@ -32,7 +34,7 @@ cp -a $K/kindle-rootfs/usr/sbin/. $R/usr/sbin/
 mkdir -p $R/etc $R/root $R/mnt/us/usbnet/etc $R/mnt/us/usbnet/lib
 install -m 0600 $K/kindle-rootfs/wpa.conf $R/etc/wpa.conf
 install -m 0755 $K/probe/dhcp.sh $R/bin/dhcp.sh
-arm-linux-gnueabi-gcc -static -Os -Wall -Werror -idirafter $K/khdr/include $K/probe/rnd-seed.c -o $R/bin/rnd-seed
+arm-linux-gnueabi-gcc -static -Os -Wall -Werror -idirafter $K612/khdr/include $K/probe/rnd-seed.c -o $R/bin/rnd-seed
 install -m 0600 $K/kindle-rootfs/ssh/* $R/mnt/us/usbnet/etc/
 mv $R/usr/lib/libz.so.1 $R/mnt/us/usbnet/lib/
 printf 'root:x:0:0:root:/root:/bin/sh\n' > $R/etc/passwd
@@ -53,7 +55,7 @@ assert needle in s
 s = s.replace(needle, inject + needle, 1)
 open(p, 'w').write(s)
 PYEOF
-arm-linux-gnueabi-gcc -static -Os -Wall -Werror -idirafter $K/khdr/include $W/duetloop.c -o $R/bin/duetloop
+arm-linux-gnueabi-gcc -static -Os -Wall -Werror -idirafter $K612/khdr/include $W/duetloop.c -o $R/bin/duetloop
 mkdir -p $R/newroot $R/kus
 
 sed -e 's#A10:#A11:#g' \

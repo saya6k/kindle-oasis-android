@@ -21,7 +21,10 @@ release = open(release_file).read().strip()
 release = re.sub(r'-g[0-9a-f]{7,}', '', release)
 text = f'Android 11 \u00b7 Linux {release}'
 
-im = Image.frombytes('L', (W, H), open(src, 'rb').read())
+raw = open(src, 'rb').read()
+if len(raw) != W * H:
+    sys.exit(f'{src}: {len(raw)} bytes, not {W}x{H}')
+im = Image.frombytes('L', (W, H), raw)
 d = ImageDraw.Draw(im)
 d.rectangle((BAND[0], BAND[1], BAND[2] - 1, BAND[3] - 1), fill=255)
 font = ImageFont.truetype(font_path, SIZE)

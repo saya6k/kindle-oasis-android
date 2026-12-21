@@ -42,7 +42,7 @@ The public build contains only license-clean components:
 
 ### Public build notes
 
-- Boot screen: our own gear icon + `AOSP` + `Android 11 · Linux 6.12.123-duet` + RIDI-style five-dot loading animation on a white background.
+- Boot screen: our own gear icon + `AOSP` + `Android 11 · Linux 6.12.123-duet` (v1.0.1: `Linux 4.9.337-duet+`) + RIDI-style five-dot loading animation on a white background.
 - Power menu: Android 10-style right-side white panel (`Power off` / `Restart`), no scrim, no animation, no GC16 flash.
 - E-Ink UI: hidden status bar, bottom 5-button navigation bar revealed only by a bottom-edge swipe, Quick Panel, frontlight 0–24, reduced motion/animations in Files.
 - The public launcher embeds no preinit Wi-Fi/SSH rootfs libraries, Wi-Fi credentials, or SSH keys; use Android's own Wi-Fi setup.

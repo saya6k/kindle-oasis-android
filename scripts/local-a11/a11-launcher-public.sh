@@ -17,12 +17,13 @@ python3 $K612/footprint612.py $KS $O $O/arch/arm/boot/dts/nxp/imx/imx6sl-duet.dt
 # initramfs
 R=$W/rootfs
 mkdir -p $R/bin $R/proc $R/sys $R/dev $R/tmp $R/var/run
-[ -d $K/khdr/include ] || make -C $KS ARCH=arm INSTALL_HDR_PATH=$K/khdr headers_install >/dev/null
+# The EPDC tools build against this kernel's UAPI (mxcfb.h, pxp_dma.h).
+[ -d $K612/khdr/include ] || make -C $KS O=$O ARCH=arm INSTALL_HDR_PATH=$K612/khdr headers_install >/dev/null
 cp $K/busybox-1.36.1/busybox $R/bin/busybox
 ln -s busybox $R/bin/sh
-arm-linux-gnueabi-gcc -static -Os -Wall -Werror -idirafter $K/khdr/include $K/probe/epdc-test.c -o $R/bin/epdc-test
-arm-linux-gnueabi-gcc -static -Os -Wall -Werror -idirafter $K/khdr/include $K/probe/epdc-splash.c -o $R/bin/epdc-splash
-arm-linux-gnueabi-gcc -static -Os -Wall -Werror -idirafter $K/khdr/include $K/probe/epdc-dots.c -o $R/bin/epdc-dots
+arm-linux-gnueabi-gcc -static -Os -Wall -Werror -idirafter $K612/khdr/include $K/probe/epdc-test.c -o $R/bin/epdc-test
+arm-linux-gnueabi-gcc -static -Os -Wall -Werror -idirafter $K612/khdr/include $K/probe/epdc-splash.c -o $R/bin/epdc-splash
+arm-linux-gnueabi-gcc -static -Os -Wall -Werror -idirafter $K612/khdr/include $K/probe/epdc-dots.c -o $R/bin/epdc-dots
 # Subtitle "Android 11 · Linux <release>" follows the kernel being packed.
 python3 $K612/splash-kver.py $K/probe/boot-splash-public.raw $R/boot-splash.raw $O/include/config/kernel.release $K612/Roboto-Regular.ttf
 install -m 0644 $K/probe/boot-dots.raw $R/boot-dots.raw
@@ -39,7 +40,7 @@ assert needle in s
 s = s.replace(needle, inject + needle, 1)
 open(p, 'w').write(s)
 PYEOF
-arm-linux-gnueabi-gcc -static -Os -Wall -Werror -idirafter $K/khdr/include $W/duetloop.c -o $R/bin/duetloop
+arm-linux-gnueabi-gcc -static -Os -Wall -Werror -idirafter $K612/khdr/include $W/duetloop.c -o $R/bin/duetloop
 mkdir -p $R/newroot $R/kus
 
 # Derive Android 11 preinit from a10/init:

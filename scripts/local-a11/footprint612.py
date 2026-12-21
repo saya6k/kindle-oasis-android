@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
-"""The RAM a Linux 4.9 zImage with an appended DTB touches before the kernel runs,
-from its own build files, for the handoff module's plan (probe only).
+"""The RAM a Linux 6.12 zImage with an appended DTB touches before the kernel runs,
+from its own build files, for the handoff module's plan.
 
-Follows arch/arm/boot/compressed/head.S of the E70Q10 4.9 tree (sha256 pinned
+Follows arch/arm/boot/compressed/head.S of the duet-6.12.123 tree (sha256 pinned
 below), with CONFIG_ARM_APPENDED_DTB, CONFIG_ARM_ATAG_DTB_COMPAT, AUTO_ZRELADDR,
 no ZBOOT_ROM, ARM (not Thumb-2), gzip. The zImage is placed at 0x80008000:
   run 1  at the load address: the DTB at _edata is grown in place by
@@ -19,7 +19,7 @@ import hashlib, json, struct, subprocess, sys, zlib
 from pathlib import Path
 
 HEAD_SHA = 'f58ea39b9d2d64f6b985a3be842ddb340365521a782dcb0c15e6183804bf3d82'
-NM = '/usr/bin/arm-linux-gnueabi-nm'
+NM = 'arm-linux-gnueabi-nm'
 BASE, ENTRY = 0x80000000, 0x80008000
 
 def sha(b): return hashlib.sha256(b).hexdigest()
@@ -66,7 +66,9 @@ def main():
     need(s['start'] == 0 and s['_edata'] == len(zimage), 'zImage link layout')
     gz = zimage[s['input_data']:s['input_data_end']]
     d = zlib.decompressobj(31); got = d.decompress(gz) + d.flush()
-    need(d.eof and got == raw, 'gzip payload is not the built Image')
+    need(d.eof and not d.unused_data and got == raw, 'gzip payload is not the built Image')
+    # head.S takes the inflated size from the last four bytes of the payload
+    need(struct.unpack_from('<I', gz, len(gz) - 4)[0] == len(raw), 'gzip size trailer')
     stack_end, stack = section_end(comp, '.stack')
     need(stack[5] == 4096 and stack[3] >= s['_end'], 'stack layout')
     edata, restart, wont = s['_edata'], s['restart'], s['wont_overwrite']
@@ -93,7 +95,7 @@ def main():
     ]
     start = min(r[1] for r in ranges) & ~4095; end = (max(r[2] for r in ranges) + 4095) & ~4095
     need(BASE + 0x4000 <= start and end <= BASE + 0x4000000, 'footprint collides with the ATAG page or the initramfs')
-    result = {'schema': 'duet-kernel-footprint-49probe-v1',
+    result = {'schema': 'duet-kernel-footprint-612-v1',
               'input_sha256': {'arch/arm/boot/zImage': sha(kernel)},
               'zimage_bytes': len(zimage), 'dtb_bytes': len(dtb), 'inflated_image_bytes': len(raw),
               'ranges': [{'name': n, 'start': a, 'end': b} for n, a, b in ranges],

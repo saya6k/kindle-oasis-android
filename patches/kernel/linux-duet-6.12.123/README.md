@@ -4,6 +4,6 @@ The kernel tree is the `duet-6.12.123` branch of https://github.com/saya6k/linux
 
 1. `0001`: applies to NXP `linux-imx` tag `lf-6.12.49-2.2.0`.
 2. Merge linux-stable `v6.12.123`. The branch keeps this merge as one commit (`ede2648af`) with its conflicts resolved.
-3. `0002`–`0006`: apply on top of that merge.
+3. `0002`–`0007`: apply on top of that merge.
 
-To build the exact kernel, check out the branch (`85ef25305cca`) rather than replaying the series.
+To build the exact kernel, check out the branch (`eedce2804768`) rather than replaying the series.

@@ -49,7 +49,7 @@ e2fsck -fn data.img
   - 공개 initramfs에는 `busybox`(1.36.1, `config/busybox-1.36.1.config`, GPL-2.0-only), `epdc-test`, `epdc-splash`, `epdc-dots`, `duetloop`, 공개 기본 스플래시(`boot-splash.raw`, `boot-dots.raw`)만 포함
   - `scripts/local-a11/a10-init-public`을 preinit로 사용: 순정 라이브러리/자격증명/SSH 없이 스플래시→5원 애니메이션→Android 인계, BYOD 펌웨어로 brcmfmac 초기 로딩 후 `/firmware/image`를 `$R/vendor/firmware`에 bind mount
   - 6.12에서는 런처가 preinit의 `duet_preinit` wakelock을 빼서, Android가 화면을 끄면 스스로 deep 잠자기에 들어갑니다(전원 버튼·커버로 깨어남). Wi-Fi 펌웨어 요청 중 `.bin`/`.txt`가 아닌 것(6.12의 `.clm_blob` 등)은 건너뜁니다.
-  - `scripts/local-a11/footprint612.py`: 핸드오프가 쓰는 커널 메모리 범위를 zImage·System.map·DTB에서 계산
+  - `scripts/local-a11/footprint612.py`: 압축 해제 단계가 건드리는 메모리 범위를 `head.S`, `.config`, `vmlinux`, `compressed/vmlinux`, `Image`, `zImage`, DTB에서 계산해 핸드오프 모듈에 넘김
   - `scripts/local-a11/splash-kver.py`: 부팅 스플래시 부제를 패킹하는 커널의 `kernel.release`로 다시 그림(Pillow, AOSP Roboto Regular 필요)
   - 기본 스플래시는 순정 이미지 없이 흰 바탕에 우리 오버레이만 합성해 생성
   - 선택: 빌드 시 자기 Kindle의 `splash.png`로 BYOD 스플래시를 만들려면 `scripts/local-a11/byod-splash/` 사용
@@ -61,7 +61,7 @@ bash a11-launcher-public.sh
 # 결과: a11-entry-public/launcher/Android11-Duet.sh
 ```
 
-`a11-launcher-public.sh`는 `arm-linux-gnueabi-gcc`, `musl-gcc` 도구 모음과 `/mnt/port/boot/`의 부트 소스를 사용합니다. 경로는 자신의 빌드 환경에 맞게 조정하세요.
+`a11-launcher-public.sh`는 `arm-linux-gnueabi-gcc`, `musl-gcc` 도구 모음과 `/mnt/port/boot/`의 부트 소스를 사용합니다. `$K`(`/home/builder/k49`)에는 `busybox-1.36.1/busybox`, `probe/`(`epdc-*.c`, `boot-splash-public.raw`, `boot-dots.raw`), `a10/`(`duetloop.c`, `init-public`)이, `$K612`(`/home/builder/k612`)에는 커널 트리·빌드 출력과 `footprint612.py`, `splash-kver.py`, `Roboto-Regular.ttf`(AOSP `external/roboto-fonts`)가 있어야 합니다. 경로는 자신의 빌드 환경에 맞게 조정하세요. 스크립트 안의 Python 블록에도 같은 경로가 적혀 있습니다.
 
 ## 3. BYOD 스플래시
 
