@@ -12,7 +12,7 @@ Third-party components in this repository and the public release. File-level lic
 | Android System WebView (Chromium) | LineageOS official ARMv7 `159.0.8154.80` prebuilt | BSD-3-Clause etc., Blink LGPL-2.1 | Chromium 159 / LineageOS `android_external_chromium-webview`; see source offer below |
 | SwiftShader / Subzero | AOSP 11 | Apache-2.0, Subzero NCSA | AOSP `external/swiftshader`, `patches/aosp/external-swiftshader.patch` |
 | KindleKeyboard | This project | Apache-2.0 | `device/amazon/duet/apps/KindleKeyboard/` |
-| Linux kernel (`zImage`) | Linux 4.9.337 + this project's patches | GPL-2.0-only | https://cdn.kernel.org/pub/linux/kernel/v4.x/linux-4.9.337.tar.xz , `patches/kernel/linux-duet-4.9.337.patch`, `config/linux-4.9.337-duet.config` |
+| Linux kernel (`zImage`) | Linux 6.12.123 (NXP `lf-6.12.49-2.2.0` + linux-stable v6.12.123) + this project's patches | GPL-2.0-only | https://github.com/saya6k/linux-imx/tree/eedce280476872bfe4edf22a6ea61b29f85282c7 , `patches/kernel/linux-duet-6.12.123/`, `config/linux-6.12.123-duet.config` (the v1.0.1 release used Linux 4.9.337: `patches/kernel/linux-duet-4.9.337.patch` and `config/linux-4.9.337-duet.config` at the v1.0.1 tag) |
 | BusyBox | 1.36.1 (static) | GPL-2.0-only | https://busybox.net/downloads/busybox-1.36.1.tar.bz2 , `config/busybox-1.36.1.config` |
 | musl (statically linked helper) | musl-arm toolchain | MIT | https://musl.libc.org/ |
 | SHA-256 implementation | Brad Conte | Public domain | https://github.com/B-Con/crypto-algorithms (`boot/handoff/sha256.c`) |
@@ -35,8 +35,8 @@ AOSP images include GPL/LGPL/MPL components; the exact per-file notices are in `
 
 Complete corresponding source for GPL/LGPL/MPL components in the public binaries is available for at least 3 years from the release date:
 
-1. **Our modifications**: the matching sources/patches/scripts in this repository (`device/amazon/duet/`, `boot/`, `patches/`, `scripts/`, `config/`).
-2. **Upstream sources**: AOSP 11 at https://android.googlesource.com ; Linux 4.9.337 at kernel.org; BusyBox 1.36.1 at busybox.net; Chromium 159 / LineageOS WebView sources (the full Chromium source is several GB and not stored in this repository; request it via GitHub Issues).
+1. **Our modifications**: the matching sources/patches/scripts in this repository (`device/amazon/duet/`, `boot/`, `patches/`, `scripts/`, `config/`). Each release's corresponding source is at its release tag; v1.0.1 (Linux 4.9.337) is https://github.com/saya6k/kindle-oasis-android11/tree/v1.0.1 .
+2. **Upstream sources**: AOSP 11 at https://android.googlesource.com ; Linux 6.12.123 (duet) at https://github.com/saya6k/linux-imx/tree/eedce280476872bfe4edf22a6ea61b29f85282c7 (NXP https://github.com/nxp-imx/linux-imx `lf-6.12.49-2.2.0` + https://git.kernel.org/pub/scm/linux/kernel/git/stable/linux-stable.git `v6.12.123`); Linux 4.9.337 for the v1.0.1 release at https://cdn.kernel.org/pub/linux/kernel/v4.x/linux-4.9.337.tar.xz ; BusyBox 1.36.1 at busybox.net; Chromium 159 / LineageOS WebView sources (the full Chromium source is several GB and not stored in this repository; request it via GitHub Issues).
 3. **How to request**: open a GitHub Issue naming the release version and component; we will point you to the exact source locations or arrange an archive.
 
 ## BYOD (not in this repository)

@@ -11,7 +11,7 @@ SPDX-License-Identifier = "Apache-2.0"
 
 # Boot chain, preinit/launcher scripts, kernel patch and EPDC tools: GPL-2.0-only
 [[annotations]]
-path = ["boot/**", "patches/kernel/**", "scripts/local-a11/a10-init*", "scripts/local-a11/a11-launcher*.sh", "scripts/local-a11/epdc-*.c", "scripts/final-fixes/engine-guard.h"]
+path = ["boot/**", "patches/kernel/**", "scripts/local-a11/a10-init*", "scripts/local-a11/a11-launcher*.sh", "scripts/local-a11/footprint612.py", "scripts/local-a11/splash-kver.py", "scripts/local-a11/epdc-*.c", "scripts/final-fixes/engine-guard.h"]
 precedence = "closest"
 SPDX-FileCopyrightText = "2026 The Kindle Oasis Android 11 port authors"
 SPDX-License-Identifier = "GPL-2.0-only"

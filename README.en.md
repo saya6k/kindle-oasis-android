@@ -8,6 +8,8 @@ Korean: [README.md](README.md)
 
 Latest verified release: [v1.0.1](https://github.com/saya6k/kindle-oasis-android11/releases/tag/v1.0.1) — verified on a Kindle Oasis 1 for boot, `DuetHome`, Wi-Fi, ADB, and first-boot defaults.
 
+> The `main` branch moves the kernel to Linux 6.12.123 (deep sleep when the screen turns off, woken by the power key or the cover). The v1.0.1 release files were built with Linux 4.9.337, whose sources stay at the [v1.0.1 tag](https://github.com/saya6k/kindle-oasis-android11/tree/v1.0.1). A release with the 6.12 kernel comes with the next version.
+
 ## Public release
 
 The public build contains only license-clean components:
@@ -40,7 +42,7 @@ The public build contains only license-clean components:
 
 ### Public build notes
 
-- Boot screen: our own gear icon + `AOSP` + `Android 11 · Linux 4.9.337-duet+` + RIDI-style five-dot loading animation on a white background.
+- Boot screen: our own gear icon + `AOSP` + `Android 11 · Linux 6.12.123-duet` (v1.0.1: `Linux 4.9.337-duet+`) + RIDI-style five-dot loading animation on a white background.
 - Power menu: Android 10-style right-side white panel (`Power off` / `Restart`), no scrim, no animation, no GC16 flash.
 - E-Ink UI: hidden status bar, bottom 5-button navigation bar revealed only by a bottom-edge swipe, Quick Panel, frontlight 0–24, reduced motion/animations in Files.
 - The public launcher embeds no preinit Wi-Fi/SSH rootfs libraries, Wi-Fi credentials, or SSH keys; use Android's own Wi-Fi setup.
@@ -63,7 +65,7 @@ The launcher helper reads firmware/NVRAM/HCD, panel waveform, eMMC/FAT layout, a
 
 ## Build
 
-See [docs/BUILD.md](docs/BUILD.md) (Korean). Public release hashes:
+Kernel: Linux 6.12.123 (NXP `linux-imx` `lf-6.12.49-2.2.0` + linux-stable v6.12.123, [saya6k/linux-imx `duet-6.12.123`](https://github.com/saya6k/linux-imx/tree/duet-6.12.123)). See [docs/BUILD.md](docs/BUILD.md) (Korean). v1.0.1 release (Linux 4.9.337) hashes:
 
 | File | SHA-256 |
 |---|---|
@@ -79,4 +81,4 @@ Project code and docs: Apache-2.0. Boot chain/kernel patches/launcher preinit: G
 ## Credits
 
 - [saya6k/kindle-oasis-oreo](https://github.com/saya6k/kindle-oasis-oreo) and [hbyxabc/readom](https://github.com/hbyxabc/readom) for the boot chain/handoff lineage
-- AOSP 11, Linux 4.9.337
+- AOSP 11, Linux 6.12.123 (https://github.com/saya6k/linux-imx/tree/duet-6.12.123)

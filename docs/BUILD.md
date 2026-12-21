@@ -38,23 +38,30 @@ e2fsck -fn data.img
 
 ## 2. 커널과 런처 (`Android11-Duet.sh`)
 
-- 커널: Linux 4.9.337 + `patches/kernel/linux-duet-4.9.337.patch`, 설정 `config/linux-4.9.337-duet.config`
+- 커널: Linux 6.12.123, 설정 `config/linux-6.12.123-duet.config`
+  - 소스: [saya6k/linux-imx `duet-6.12.123`](https://github.com/saya6k/linux-imx/tree/duet-6.12.123). NXP `linux-imx` `lf-6.12.49-2.2.0` 위에 linux-stable v6.12.123을 합치고 duet 커밋을 올린 트리입니다.
+  - duet 변경만 보려면 `patches/kernel/linux-duet-6.12.123/`(`git format-patch` 시리즈, 적용 순서는 그 폴더의 README)를 보세요.
+  - 빌드: `make O=../out-6.12 ARCH=arm CROSS_COMPILE=arm-linux-gnueabi- olddefconfig zImage dtbs` (설정 파일을 `../out-6.12/.config`로 복사한 뒤). 런처에는 8 MiB 미만의 zImage만 들어가므로 쓰지 않는 드라이버를 모두 뺀 설정입니다.
+  - v1.0.1 릴리스의 Linux 4.9.337 패치·설정은 v1.0.1 태그에 남아 있습니다.
 - 부트 체인: `boot/` (핸드오프 모듈, helper, devicedata; GPL-2.0-only). `devicedata.c`는 실행 중인 순정 KindleOS에서 웨이브폼, Wi-Fi/BT 펌웨어/NVRAM/HCD, ATAG, 저장소 배치를 읽어 initramfs에 추가합니다.
 - 공개 런처 스크립트: `scripts/local-a11/a11-launcher-public.sh`
   - `boot/`의 helper에 Linux 커널/공개 initramfs를 패킹
   - 공개 initramfs에는 `busybox`(1.36.1, `config/busybox-1.36.1.config`, GPL-2.0-only), `epdc-test`, `epdc-splash`, `epdc-dots`, `duetloop`, 공개 기본 스플래시(`boot-splash.raw`, `boot-dots.raw`)만 포함
   - `scripts/local-a11/a10-init-public`을 preinit로 사용: 순정 라이브러리/자격증명/SSH 없이 스플래시→5원 애니메이션→Android 인계, BYOD 펌웨어로 brcmfmac 초기 로딩 후 `/firmware/image`를 `$R/vendor/firmware`에 bind mount
+  - 6.12에서는 런처가 preinit의 `duet_preinit` wakelock을 빼서, Android가 화면을 끄면 스스로 deep 잠자기에 들어갑니다(전원 버튼·커버로 깨어남). Wi-Fi 펌웨어 요청 중 `.bin`/`.txt`가 아닌 것(6.12의 `.clm_blob` 등)은 건너뜁니다.
+  - `scripts/local-a11/footprint612.py`: 압축 해제 단계가 건드리는 메모리 범위를 `head.S`, `.config`, `vmlinux`, `compressed/vmlinux`, `Image`, `zImage`, DTB에서 계산해 핸드오프 모듈에 넘김
+  - `scripts/local-a11/splash-kver.py`: 부팅 스플래시 부제를 패킹하는 커널의 `kernel.release`로 다시 그림(Pillow, AOSP Roboto Regular 필요)
   - 기본 스플래시는 순정 이미지 없이 흰 바탕에 우리 오버레이만 합성해 생성
   - 선택: 빌드 시 자기 Kindle의 `splash.png`로 BYOD 스플래시를 만들려면 `scripts/local-a11/byod-splash/` 사용
 - 빌드 실행(개발 환경 예):
 
 ```bash
-cd /home/builder/k49
+cd /home/builder/k612
 bash a11-launcher-public.sh
 # 결과: a11-entry-public/launcher/Android11-Duet.sh
 ```
 
-`a11-launcher-public.sh`는 `arm-linux-gnueabi-gcc`, `musl-gcc` 도구 모음과 `/mnt/port/boot/`의 부트 소스를 사용합니다. 경로는 자신의 빌드 환경에 맞게 조정하세요.
+`a11-launcher-public.sh`는 `arm-linux-gnueabi-gcc`, `musl-gcc` 도구 모음과 `/mnt/port/boot/`의 부트 소스를 사용합니다. `$K`(`/home/builder/k49`)에는 `busybox-1.36.1/busybox`, `probe/`(`epdc-*.c`, `boot-splash-public.raw`, `boot-dots.raw`), `a10/`(`duetloop.c`, `init-public`)이, `$K612`(`/home/builder/k612`)에는 커널 트리·빌드 출력과 `footprint612.py`, `splash-kver.py`, `Roboto-Regular.ttf`(AOSP `external/roboto-fonts`)가 있어야 합니다. 경로는 자신의 빌드 환경에 맞게 조정하세요. 스크립트 안의 Python 블록에도 같은 경로가 적혀 있습니다.
 
 ## 3. BYOD 스플래시
 
@@ -67,7 +74,7 @@ python3 scripts/local-a11/byod-splash/apply_aosp_splash_patch.py \
 - 오버레이 렌더링에는 AOSP의 Apache-2.0 Roboto 글꼴을 사용했으며 글꼴 파일 자체는 저장소에 넣지 않았습니다(`make_aosp_overlay.py` 참고).
 - 생성한 `boot-splash.raw`, `boot-dots.raw`는 `android11/` 폴더에 두면 공개 런처가 실행 시 읽어 기본값을 덮어씁니다.
 
-## 4. 공개 릴리스 체크섬
+## 4. 공개 릴리스 체크섬 (v1.0.1, Linux 4.9.337)
 
 | 파일 | SHA-256 |
 |---|---|

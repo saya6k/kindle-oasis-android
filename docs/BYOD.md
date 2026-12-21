@@ -17,7 +17,7 @@ The public `vendor.img` contains no Broadcom firmware; it only has an empty `/ve
 
 ## Splash (optional)
 
-The default public splash is drawn entirely by this project on a white background (gear icon, `AOSP`, `Android 11 · Linux 4.9.337-duet+`, five dots). No Amazon artwork is included.
+The default public splash is drawn entirely by this project on a white background (gear icon, `AOSP`, `Android 11 · Linux 6.12.123-duet`; v1.0.1 shows `Linux 4.9.337-duet+`, five dots). No Amazon artwork is included.
 
 To composite our overlay onto your own stock KindleOS splash:
 
