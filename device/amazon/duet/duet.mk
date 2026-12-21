@@ -88,7 +88,7 @@ PRODUCT_PACKAGES += \
     android.hardware.sensors@1.0-impl \
     android.hardware.sensors@1.0-service
 
-# Frontlight (single-channel lm3630a_led) & Power (interactive governor boost)
+# Frontlight (single-channel lm3630a_led) & Power (no-op: ondemand needs no hints)
 PRODUCT_PACKAGES += \
     lights.duet \
     android.hardware.light@2.0-impl \

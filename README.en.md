@@ -6,9 +6,9 @@ An unofficial personal port that boots Android 11 (AOSP 11) on the Kindle Oasis 
 
 Korean: [README.md](README.md)
 
-Latest verified release: [v1.0.1](https://github.com/saya6k/kindle-oasis-android11/releases/tag/v1.0.1) — verified on a Kindle Oasis 1 for boot, `DuetHome`, Wi-Fi, ADB, and first-boot defaults.
+Latest release: [v1.1.0](https://github.com/saya6k/kindle-oasis-android11/releases/tag/v1.1.0) — moves the kernel to Linux 6.12.123: deep sleep when the screen turns off, woken by the power key or the cover.
 
-> The `main` branch moves the kernel to Linux 6.12.123 (deep sleep when the screen turns off, woken by the power key or the cover). The v1.0.1 release files were built with Linux 4.9.337, whose sources stay at the [v1.0.1 tag](https://github.com/saya6k/kindle-oasis-android11/tree/v1.0.1). A release with the 6.12 kernel comes with the next version.
+> Releases up to v1.0.1 were built with Linux 4.9.337, whose sources stay at the [v1.0.1 tag](https://github.com/saya6k/kindle-oasis-android11/tree/v1.0.1).
 
 ## Public release
 
@@ -65,13 +65,13 @@ The launcher helper reads firmware/NVRAM/HCD, panel waveform, eMMC/FAT layout, a
 
 ## Build
 
-Kernel: Linux 6.12.123 (NXP `linux-imx` `lf-6.12.49-2.2.0` + linux-stable v6.12.123, [saya6k/linux-imx `duet-6.12.123`](https://github.com/saya6k/linux-imx/tree/duet-6.12.123)). See [docs/BUILD.md](docs/BUILD.md) (Korean). v1.0.1 release (Linux 4.9.337) hashes:
+Kernel: Linux 6.12.123 (NXP `linux-imx` `lf-6.12.49-2.2.0` + linux-stable v6.12.123, [saya6k/linux-imx `duet-6.12.123`](https://github.com/saya6k/linux-imx/tree/duet-6.12.123)). See [docs/BUILD.md](docs/BUILD.md) (Korean). v1.1.0 release hashes:
 
 | File | SHA-256 |
 |---|---|
-| `Android11-Duet.sh` | `aae9d8cbba0720ea0b938ab8de1c5ca3369d191818fca89c794d8ca3e6d16b68` |
+| `Android11-Duet.sh` | `28e7d9923a07430f20aa022708757d69ccdd8cd46a02e3b7c4b3b6492a29f2bd` |
 | `system.img` | `2c0e4f526ec4dbf4ae2b8ae6c9a4c4cc5b730b9a40f4fe10d189bd0f19ad3499` |
-| `vendor.img` | `67f3b6aada608c5eb551e2b1cc36eb42c81791f11303848155c7f969aa493f95` |
+| `vendor.img` | `264250b4301c1cdf9fec6c8691a78f72a2744bf99aeafc42b1e570eab8dbbe50` |
 | `data.img` | `0a567be519ddbf85b5a8a159ce558a5aa063a0dd4816b02309888881b5e59864` |
 
 ## License
