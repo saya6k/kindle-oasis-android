@@ -1,0 +1,40 @@
+From fb17b2436e8073d1a25c120cf3f424a0de9ff7c9 Mon Sep 17 00:00:00 2001
+From: saya6k <saya6k@users.noreply.github.com>
+Date: Tue, 22 Dec 2026 10:43:35 +0900
+Subject: [PATCH] ARM: dts: imx6sl-duet: give the fuel gauge its 10 mOhm sense
+ resistor
+
+Without maxim,rsns-microohm the max17042 driver treats the gauge as having
+no current sense and writes CGAIN=0, MiscCFG=0x0003 and LearnCFG=0x0007.
+The gauge stays powered across the reboot back to KindleOS, whose driver
+then reads 0 mA, keeps the level near 100% and shuts down on the 3.40 V
+VALRT alert while it still shows a full battery.
+
+The stock FullCAP (0x01ef, reported as 247 mAh) fixes the resistor at
+10 mOhm (0.5 mAh per LSB).
+---
+ arch/arm/boot/dts/nxp/imx/imx6sl-duet.dts | 8 ++++++++
+ 1 file changed, 8 insertions(+)
+
+diff --git a/arch/arm/boot/dts/nxp/imx/imx6sl-duet.dts b/arch/arm/boot/dts/nxp/imx/imx6sl-duet.dts
+index b069b387b..35078103d 100644
+--- a/arch/arm/boot/dts/nxp/imx/imx6sl-duet.dts
++++ b/arch/arm/boot/dts/nxp/imx/imx6sl-duet.dts
+@@ -424,6 +424,14 @@ epd_vcom: VCOM {
+ 	fuel-gauge@34 {
+ 		compatible = "maxim,max17047";
+ 		reg = <0x34>;
++		/*
++		 * 10 mOhm sense resistor (stock FullCAP 0x01ef reads 247 mAh, 0.5 mAh
++		 * per LSB). Without it the driver assumes no current sense and writes
++		 * CGAIN=0, MiscCFG and LearnCFG, which the gauge keeps across the reboot
++		 * back to KindleOS: it then sees 0 mA, holds the level near 100% and
++		 * powers off at the 3.40 V alert instead.
++		 */
++		maxim,rsns-microohm = <10000>;
+ 	};
+ 
+ 	uic@35 {
+-- 
+2.47.3
+

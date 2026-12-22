@@ -6,7 +6,7 @@ Kindle Oasis 1(8세대, 2016, 코드네임 `duet`, 펌웨어 5.16.2.1.1)에서 A
 
 English: [README.en.md](README.en.md)
 
-최신 릴리스: [v1.1.0](https://github.com/saya6k/kindle-oasis-android/releases/tag/v1.1.0) — 커널을 Linux 6.12.123으로 옮겼습니다. 화면을 끄면 deep 잠자기에 들어가고 전원 버튼·커버로 깨어납니다.
+최신 릴리스: [v1.1.1](https://github.com/saya6k/kindle-oasis-android/releases/tag/v1.1.1) — Android가 연료계 설정을 망가뜨려 KindleOS로 돌아간 뒤 잔량이 100%로 굳고 경고 없이 꺼지던 문제를 고쳤습니다. v1.1.0에서 커널을 Linux 6.12.123으로 옮겼습니다(deep 잠자기, 전원 버튼·커버 깨우기).
 
 > v1.0.1 이전 릴리스는 Linux 4.9.337로 빌드되었고, 그 소스는 [v1.0.1 태그](https://github.com/saya6k/kindle-oasis-android/tree/v1.0.1)에 있습니다.
 
@@ -79,11 +79,11 @@ Android 부팅 시 펌웨어는 `/vendor/firmware`에 bind mount되어 커널의
 
 ## 빌드
 
-AOSP 11(`RSV1.210329.107` / Android 11 기반)과 Linux 6.12.123(NXP `linux-imx` `lf-6.12.49-2.2.0` + linux-stable v6.12.123, [saya6k/linux-imx `duet-6.12.123`](https://github.com/saya6k/linux-imx/tree/duet-6.12.123))을 사용합니다. 소스 트리와 패치, 빌드 방법은 [docs/BUILD.md](docs/BUILD.md)에 있습니다. v1.1.0 릴리스의 산출물은 다음 해시입니다.
+AOSP 11(`RSV1.210329.107` / Android 11 기반)과 Linux 6.12.123(NXP `linux-imx` `lf-6.12.49-2.2.0` + linux-stable v6.12.123, [saya6k/linux-imx `duet-6.12.123`](https://github.com/saya6k/linux-imx/tree/duet-6.12.123))을 사용합니다. 소스 트리와 패치, 빌드 방법은 [docs/BUILD.md](docs/BUILD.md)에 있습니다. v1.1.1 릴리스의 산출물은 다음 해시입니다.
 
 | 파일 | SHA-256 |
 |---|---|
-| `Android11-Duet.sh` | `28e7d9923a07430f20aa022708757d69ccdd8cd46a02e3b7c4b3b6492a29f2bd` |
+| `Android11-Duet.sh` | `228a266231c64e46bb530166c42f8711384e6ec894a076377506a9c8547d0623` |
 | `system.img` | `2c0e4f526ec4dbf4ae2b8ae6c9a4c4cc5b730b9a40f4fe10d189bd0f19ad3499` |
 | `vendor.img` | `264250b4301c1cdf9fec6c8691a78f72a2744bf99aeafc42b1e570eab8dbbe50` |
 | `data.img` | `0a567be519ddbf85b5a8a159ce558a5aa063a0dd4816b02309888881b5e59864` |

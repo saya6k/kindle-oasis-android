@@ -6,7 +6,7 @@ An unofficial personal port that boots Android 11 (AOSP 11) on the Kindle Oasis 
 
 Korean: [README.md](README.md)
 
-Latest release: [v1.1.0](https://github.com/saya6k/kindle-oasis-android/releases/tag/v1.1.0) — moves the kernel to Linux 6.12.123: deep sleep when the screen turns off, woken by the power key or the cover.
+Latest release: [v1.1.1](https://github.com/saya6k/kindle-oasis-android/releases/tag/v1.1.1) — fixes Android leaving the fuel gauge misconfigured, which after the return to KindleOS froze the level near 100% and let it power off without a warning. v1.1.0 moved the kernel to Linux 6.12.123 (deep sleep, woken by the power key or the cover).
 
 > Releases up to v1.0.1 were built with Linux 4.9.337, whose sources stay at the [v1.0.1 tag](https://github.com/saya6k/kindle-oasis-android/tree/v1.0.1).
 
@@ -65,11 +65,11 @@ The launcher helper reads firmware/NVRAM/HCD, panel waveform, eMMC/FAT layout, a
 
 ## Build
 
-Kernel: Linux 6.12.123 (NXP `linux-imx` `lf-6.12.49-2.2.0` + linux-stable v6.12.123, [saya6k/linux-imx `duet-6.12.123`](https://github.com/saya6k/linux-imx/tree/duet-6.12.123)). See [docs/BUILD.md](docs/BUILD.md) (Korean). v1.1.0 release hashes:
+Kernel: Linux 6.12.123 (NXP `linux-imx` `lf-6.12.49-2.2.0` + linux-stable v6.12.123, [saya6k/linux-imx `duet-6.12.123`](https://github.com/saya6k/linux-imx/tree/duet-6.12.123)). See [docs/BUILD.md](docs/BUILD.md) (Korean). v1.1.1 release hashes:
 
 | File | SHA-256 |
 |---|---|
-| `Android11-Duet.sh` | `28e7d9923a07430f20aa022708757d69ccdd8cd46a02e3b7c4b3b6492a29f2bd` |
+| `Android11-Duet.sh` | `228a266231c64e46bb530166c42f8711384e6ec894a076377506a9c8547d0623` |
 | `system.img` | `2c0e4f526ec4dbf4ae2b8ae6c9a4c4cc5b730b9a40f4fe10d189bd0f19ad3499` |
 | `vendor.img` | `264250b4301c1cdf9fec6c8691a78f72a2744bf99aeafc42b1e570eab8dbbe50` |
 | `data.img` | `0a567be519ddbf85b5a8a159ce558a5aa063a0dd4816b02309888881b5e59864` |
