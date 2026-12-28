@@ -8,6 +8,8 @@ English: [README.en.md](README.en.md)
 
 최신 릴리스: [v1.1.1](https://github.com/saya6k/kindle-oasis-android/releases/tag/v1.1.1) — Android가 연료계 설정을 망가뜨려 KindleOS로 돌아간 뒤 잔량이 100%로 굳고 경고 없이 꺼지던 문제를 고쳤습니다. v1.1.0에서 커널을 Linux 6.12.123으로 옮겼습니다(deep 잠자기, 전원 버튼·커버 깨우기).
 
+**충전 전류 주의:** v1.1.1까지의 6.12.123 커널(v1.1.0, v1.1.1)은 본체 배터리를 순정(133 mA)보다 센 466 mA 설정으로 충전합니다. 배터리 수명에 좋지 않으니, 수정한 릴리스가 나올 때까지는 KindleOS에서 충전하세요. 커널 수정은 [패치 0009](patches/kernel/linux-duet-6.12.123/0009-duet-max77696-charge-at-the-stock-133-mA.patch)에 있습니다.
+
 > v1.0.1 이전 릴리스는 Linux 4.9.337로 빌드되었고, 그 소스는 [v1.0.1 태그](https://github.com/saya6k/kindle-oasis-android/tree/v1.0.1)에 있습니다.
 
 ## 공개 릴리스에 대해
