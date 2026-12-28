@@ -8,6 +8,8 @@ Korean: [README.md](README.md)
 
 Latest release: [v1.1.1](https://github.com/saya6k/kindle-oasis-android/releases/tag/v1.1.1) — fixes Android leaving the fuel gauge misconfigured, which after the return to KindleOS froze the level near 100% and let it power off without a warning. v1.1.0 moved the kernel to Linux 6.12.123 (deep sleep, woken by the power key or the cover).
 
+**Charge current:** the 6.12.123 kernel in v1.1.0 and v1.1.1 charges the main battery with a 466 mA setting, above the stock 133 mA. That is hard on the battery, so charge in KindleOS until a fixed release is out. The kernel fix is [patch 0009](patches/kernel/linux-duet-6.12.123/0009-duet-max77696-charge-at-the-stock-133-mA.patch).
+
 > Releases up to v1.0.1 were built with Linux 4.9.337, whose sources stay at the [v1.0.1 tag](https://github.com/saya6k/kindle-oasis-android/tree/v1.0.1).
 
 ## Public release

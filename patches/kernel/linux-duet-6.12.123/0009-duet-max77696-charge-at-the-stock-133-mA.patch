@@ -1,0 +1,46 @@
+From 1def3b53dee9c98b20b5fb4ba3fb1c9a3ad496ec Mon Sep 17 00:00:00 2001
+From: saya6k <saya6k@users.noreply.github.com>
+Date: Mon, 28 Dec 2026 20:08:41 +0900
+Subject: [PATCH] duet: max77696: charge at the stock 133 mA
+
+The port programmed CHG_CNFG_02 with 0x0e (466 mA), the default the stock
+board file sets for the wario family. For WHISKY, this board, the same file
+then lowers cc_uA to 133000, because the cell is only 247 mAh. 466 mA is
+about 1.9 times that capacity per hour.
+
+Write 0x04 (133 mA) as the stock kernel does. Read back on a Kindle Oasis
+from the fuel gauge: up to 294 mA before, 114-137 mA after.
+
+Co-Authored-By: Claude Code <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01Y1zycYnSPwWiipUhh5ohQg
+---
+ drivers/mfd/max77696-duet-cells.c | 6 +++---
+ 1 file changed, 3 insertions(+), 3 deletions(-)
+
+diff --git a/drivers/mfd/max77696-duet-cells.c b/drivers/mfd/max77696-duet-cells.c
+index 613a8979d..43209d53e 100644
+--- a/drivers/mfd/max77696-duet-cells.c
++++ b/drivers/mfd/max77696-duet-cells.c
+@@ -120,8 +120,8 @@ void duet_max77696_ensure_charging(void)
+ 	regmap_write(g_duet_chg_map, CHG_CNFG_06, 0x0c);
+ 	/* MODE=5 (Charger + Buck ON), WDTEN=0 */
+ 	regmap_write(g_duet_chg_map, CHG_CNFG_00, 0x05);
+-	/* Factory WARIO_NORMAL_FCC = 466mA (0x0e * 33.3mA) */
+-	regmap_write(g_duet_chg_map, CHG_CNFG_02, 0x0e);
++	/* Factory value for WHISKY, whose cell is 247 mAh: 133mA (0x04 * 33.3mA) */
++	regmap_write(g_duet_chg_map, CHG_CNFG_02, 0x04);
+ 	/* Factory MAX77696_CHARGER_A_ICL_ILIM_0P5A = 0x99 (500mA CHGINA limit) */
+ 	regmap_write(g_duet_chg_map, CHG_CNFG_09, 0x99);
+ 	/* Re-lock protected charger config registers */
+@@ -205,7 +205,7 @@ static int charger_probe(struct platform_device *pdev)
+ 		return -ENODEV;
+ 	g_duet_chg_map = cfg.drv_data;
+ 	duet_max77696_ensure_charging();
+-	dev_info(&pdev->dev, "max77696 charger configured: ILIM=500mA, FCC=466mA\n");
++	dev_info(&pdev->dev, "max77696 charger configured: ILIM=500mA, FCC=133mA\n");
+ 	cfg.supplied_to = charger_supplied_to;
+ 	cfg.num_supplicants = ARRAY_SIZE(charger_supplied_to);
+ 	psy = devm_power_supply_register(&pdev->dev, &charger_desc, &cfg);
+-- 
+2.47.3
+
