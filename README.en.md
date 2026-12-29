@@ -6,7 +6,7 @@ An unofficial personal port that boots Android 11 (AOSP 11) on the Kindle Oasis 
 
 Korean: [README.md](README.md)
 
-Latest release: [v1.2.0](https://github.com/saya6k/kindle-oasis-android/releases/tag/v1.2.0) — brings back improvements from the Android 17 port: the touch controller sleeps with the screen off, the rotation sensor is read only on motion, ghosting is cleaned up, and more memory is free. v1.1.2 charges the main battery at the stock 133 mA. v1.1.1 fixed Android leaving the fuel gauge misconfigured, which after the return to KindleOS froze the level near 100% and let it power off without a warning. v1.1.0 moved the kernel to Linux 6.12.123 (deep sleep, woken by the power key or the cover).
+Latest release: [v1.2.1](https://github.com/saya6k/kindle-oasis-android/releases/tag/v1.2.1) — fixes the charge light staying on after an unplug when Android was started on the charger (pre-release, not booted on a device yet). v1.2.0 brings back improvements from the Android 17 port: the touch controller sleeps with the screen off, the rotation sensor is read only on motion, ghosting is cleaned up, and more memory is free. v1.1.2 charges the main battery at the stock 133 mA. v1.1.1 fixed Android leaving the fuel gauge misconfigured, which after the return to KindleOS froze the level near 100% and let it power off without a warning. v1.1.0 moved the kernel to Linux 6.12.123 (deep sleep, woken by the power key or the cover).
 
 **On v1.1.0 or v1.1.1, move to v1.1.2 or later.** Those versions charge the main battery with a 466 mA setting, above the stock 133 mA, which is hard on the battery. For v1.1.2 only `documents/Android11-Duet.sh` needs replacing; v1.2.0 needs `system.img` and `vendor.img` too. Until then, charge in KindleOS.
 
@@ -67,11 +67,11 @@ The launcher helper reads firmware/NVRAM/HCD, panel waveform, eMMC/FAT layout, a
 
 ## Build
 
-Kernel: Linux 6.12.123 (NXP `linux-imx` `lf-6.12.49-2.2.0` + linux-stable v6.12.123, [saya6k/linux-imx `duet-6.12.123`](https://github.com/saya6k/linux-imx/tree/duet-6.12.123)). See [docs/BUILD.md](docs/BUILD.md) (Korean). v1.2.0 release hashes:
+Kernel: Linux 6.12.123 (NXP `linux-imx` `lf-6.12.49-2.2.0` + linux-stable v6.12.123, [saya6k/linux-imx `duet-6.12.123`](https://github.com/saya6k/linux-imx/tree/duet-6.12.123)). See [docs/BUILD.md](docs/BUILD.md) (Korean). v1.2.1 release hashes:
 
 | File | SHA-256 |
 |---|---|
-| `Android11-Duet.sh` | `2204de7385f8a77ecfc19654e8b728759e300ffaac5326add2b73914c7b54c18` |
+| `Android11-Duet.sh` | `d36f60ad285ae0eab10d8a550dcf7130b752bfb966bd9da1d2728bbe887d042d` |
 | `system.img` | `bc702e13d280c553c8b72d3e69d4dc0eb902f57223c88d300d2afc0eccea34c5` |
 | `vendor.img` | `52e89546f43fff067b8d2aff58506211cb54d7749d119ae1db2d3247316a8fde` |
 | `data.img` | `0a567be519ddbf85b5a8a159ce558a5aa063a0dd4816b02309888881b5e59864` |
