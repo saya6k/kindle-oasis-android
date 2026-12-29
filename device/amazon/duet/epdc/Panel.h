@@ -121,7 +121,7 @@ public:
     // afterwards.
     void invalidate() {
         invalid_ = true;
-        pending_ = touched_ = replacePending_ = Rect{0, 0, 0, 0};
+        pending_ = touched_ = replacePending_ = owed_ = Rect{0, 0, 0, 0};
         debt_.assign(debt_.size(), 0);
     }
     // The panel shows `fb` (levels, as written to the framebuffer), drawn
@@ -159,6 +159,12 @@ public:
     bool pending() const { return !isEmpty(pending_) || !isEmpty(touched_); }
     // Second pass. False when there is nothing to send.
     bool settle(uint8_t* fb, size_t fbStride, PanelUpdate* update);
+    // Squares smaller updates have used up (charge). They are cleared once the
+    // reader has stopped, not under a finger: a list, a slider or a key would
+    // flash in the middle of being used. A page still clears with itself.
+    bool owing() const { return !isEmpty(owed_); }
+    // One GC16 over them. Only when nothing is pending. False: nothing to send.
+    bool clearOwed(PanelUpdate* update);
     // The picture this panel was last told to show, sent again: the framebuffer
     // and `shown_` are set to it and `update` is one GC16 of the whole screen.
     //
@@ -186,6 +192,7 @@ private:
     int width_, height_;
     PanelPolicy policy_;
     bool invalid_ = true, stale_ = false;
+    bool tonesReady_ = false;
     // How many updates that did not clear it have reached each square of the
     // screen since it was last cleared, saturating. A square is kTile pixels:
     // small enough that a repaint stays near what was ghosted, large enough
@@ -200,6 +207,7 @@ private:
     // clears them; kept separate from the 128px ghosting tiles so a 90px
     // overlay bar only flashes its own 90px, not the whole tile row.
     Rect replacePending_{0, 0, 0, 0};
+    Rect owed_{0, 0, 0, 0};
     bool isPage(const Rect& box) const;
     bool changeSpans(const Rect& area, unsigned percent);
     PanelUpdate plainUpdate(const Rect& box) const;

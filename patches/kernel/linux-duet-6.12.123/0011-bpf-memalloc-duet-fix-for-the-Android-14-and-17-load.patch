@@ -1,0 +1,34 @@
+From 95a725f21d751ba560db5ea7466a40384d997583 Mon Sep 17 00:00:00 2001
+From: saya6k <saya6k@users.noreply.github.com>
+Date: Thu, 24 Dec 2026 19:07:32 +0900
+Subject: [PATCH] bpf: memalloc: duet fix for the Android 14 and 17 loaders
+
+Co-Authored-By: Claude Code <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01Y1zycYnSPwWiipUhh5ohQg
+---
+ kernel/bpf/memalloc.c | 9 +++++++++
+ 1 file changed, 9 insertions(+)
+
+diff --git a/kernel/bpf/memalloc.c b/kernel/bpf/memalloc.c
+index bbc08b869..086707c19 100644
+--- a/kernel/bpf/memalloc.c
++++ b/kernel/bpf/memalloc.c
+@@ -456,6 +456,15 @@ static void bpf_mem_refill(struct irq_work *work)
+ 
+ static void notrace irq_work_raise(struct bpf_mem_cache *c)
+ {
++	/* Without a self-interrupt (uniprocessor ARM) queued irq_work only runs on
++	 * the next tick, so a burst of map updates drains the cache and fails with
++	 * -ENOMEM. Refill in place instead; callers already run with IRQs off,
++	 * which is the context the irq_work would have run in.
++	 */
++	if (!arch_irq_work_has_interrupt() && !in_nmi()) {
++		bpf_mem_refill(&c->refill_work);
++		return;
++	}
+ 	irq_work_queue(&c->refill_work);
+ }
+ 
+-- 
+2.34.1
+

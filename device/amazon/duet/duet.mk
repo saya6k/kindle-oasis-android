@@ -198,6 +198,7 @@ PRODUCT_PROPERTY_OVERRIDES += \
     ro.kindle.dim_keeps_frontlight=true \
     ro.kindle.eink_windows=true \
     ro.lmk.use_minfree_levels=true \
+    persist.traced.enable=0 \
     dalvik.vm.dex2oat-threads=1 \
     dalvik.vm.image-dex2oat-threads=1 \
     dalvik.vm.heapstartsize=8m \

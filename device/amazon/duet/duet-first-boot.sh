@@ -19,3 +19,13 @@ if [ "$(/system/bin/getprop persist.kindle.defaults_v3)" != 1 ]; then
     /system/bin/ime set com.android.inputmethod.latin/.LatinIME
     /system/bin/setprop persist.kindle.defaults_v3 1
 fi
+
+# Every boot: read around 32 KB per fault, not 128, on the loop devices.
+for d in /sys/block/loop*/queue/read_ahead_kb; do echo 32 > "$d"; done
+
+# userdebug turns on verbose Wi-Fi logging, which floods logd from wpa_supplicant on
+# every scan and starves the one core.
+if [ "$(/system/bin/getprop persist.kindle.wifi_v1)" != 1 ]; then
+    /system/bin/cmd wifi set-verbose-logging disabled &&
+        /system/bin/setprop persist.kindle.wifi_v1 1
+fi

@@ -26,6 +26,8 @@ on boot
     chown system system /sys/bus/iio/devices/iio:device0/in_accel_y_raw
     chown system system /sys/bus/iio/devices/iio:device0/in_accel_z_raw
     chown system system /sys/bus/iio/devices/iio:device0/in_accel_scale
+    chown system system /sys/bus/iio/devices/iio:device0/events/in_accel_x_roc_either_en
+    chown system system /sys/bus/iio/devices/iio:device0/events/in_accel_x_roc_either_value
 
     # Bluetooth UART3 + rfkill (BCM4343W)
     chown bluetooth net_bt_admin /dev/ttymxc2
@@ -43,10 +45,17 @@ on boot
 
     # Linux 6.12 has no interactive governor; ondemand steps 396/792/996 MHz.
     write /sys/devices/system/cpu/cpu0/cpufreq/scaling_governor ondemand
+    # The defaults (95, 1, 0) raise the clock late and drop it on every eMMC wait.
+    write /sys/devices/system/cpu/cpufreq/ondemand/up_threshold 70
+    write /sys/devices/system/cpu/cpufreq/ondemand/sampling_down_factor 5
+    write /sys/devices/system/cpu/cpufreq/ondemand/io_is_busy 1
 
     # VM / zRAM tuning for 512 MiB RAM
     write /proc/sys/vm/page-cluster 0
-    write /proc/sys/vm/swappiness 60
+    write /proc/sys/vm/compaction_proactiveness 0
+    # Prefer compressing anonymous pages into zram over evicting code pages, which
+    # then have to be read back from the slow eMMC.
+    write /proc/sys/vm/swappiness 100
     write /proc/sys/vm/dirty_background_ratio 5
     write /proc/sys/vm/dirty_ratio 15
     write /proc/sys/vm/vfs_cache_pressure 120
