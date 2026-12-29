@@ -53,4 +53,8 @@
         <item>power</item>
         <item>restart</item>
     </string-array>
+    <!-- WAL with NORMAL sync: far fewer flushes to the slow eMMC. A power cut can lose the last
+         transactions but not corrupt a database. -->
+    <string name="db_default_journal_mode" translatable="false">WAL</string>
+    <string name="db_default_sync_mode" translatable="false">NORMAL</string>
 </resources>

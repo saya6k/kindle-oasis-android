@@ -1,0 +1,31 @@
+From 3d44043f8952f6dcb404a196b9d455801b876b87 Mon Sep 17 00:00:00 2001
+From: saya6k <saya6k@users.noreply.github.com>
+Date: Thu, 24 Dec 2026 19:07:32 +0900
+Subject: [PATCH] cgroup-v1: let CAP_SYS_NICE attach other tasks
+
+Android moves apps between groups from system_server.
+
+Co-Authored-By: Claude Code <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01Y1zycYnSPwWiipUhh5ohQg
+---
+ kernel/cgroup/cgroup-v1.c | 4 +++-
+ 1 file changed, 3 insertions(+), 1 deletion(-)
+
+diff --git a/kernel/cgroup/cgroup-v1.c b/kernel/cgroup/cgroup-v1.c
+index e28d5f0d2..4eee82978 100644
+--- a/kernel/cgroup/cgroup-v1.c
++++ b/kernel/cgroup/cgroup-v1.c
+@@ -519,7 +519,9 @@ static ssize_t __cgroup1_procs_write(struct kernfs_open_file *of,
+ 	tcred = get_task_cred(task);
+ 	if (!uid_eq(cred->euid, GLOBAL_ROOT_UID) &&
+ 	    !uid_eq(cred->euid, tcred->uid) &&
+-	    !uid_eq(cred->euid, tcred->suid))
++	    !uid_eq(cred->euid, tcred->suid) &&
++	    /* Android: system_server moves apps between cpuctl groups */
++	    !ns_capable(tcred->user_ns, CAP_SYS_NICE))
+ 		ret = -EACCES;
+ 	put_cred(tcred);
+ 	if (ret)
+-- 
+2.34.1
+

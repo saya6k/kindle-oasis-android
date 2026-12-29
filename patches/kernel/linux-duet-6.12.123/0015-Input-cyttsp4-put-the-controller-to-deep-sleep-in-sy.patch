@@ -1,0 +1,49 @@
+From b7aef69f5a0d879ccd5531fba604f5c49a851321 Mon Sep 17 00:00:00 2001
+From: saya6k <saya6k@users.noreply.github.com>
+Date: Mon, 28 Dec 2026 11:49:55 +0000
+Subject: [PATCH] Input: cyttsp4 - put the controller to deep sleep in system
+ suspend
+
+The driver had runtime PM callbacks only. Probe leaves the controller scanning
+while runtime PM already counts it as suspended, and Android keeps the input
+device open with the screen off, so it went on scanning in deep sleep.
+
+Add system sleep callbacks. Suspend drain of a Kindle Oasis on Android 17 fell
+from 9-10.5 mA to 4.5 mA.
+
+Co-Authored-By: Claude Code <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01Y1zycYnSPwWiipUhh5ohQg
+---
+ drivers/input/touchscreen/cyttsp4_core.c | 16 ++++++++++++++--
+ 1 file changed, 14 insertions(+), 2 deletions(-)
+
+diff --git a/drivers/input/touchscreen/cyttsp4_core.c b/drivers/input/touchscreen/cyttsp4_core.c
+index b061c7a07..c205cd347 100644
+--- a/drivers/input/touchscreen/cyttsp4_core.c
++++ b/drivers/input/touchscreen/cyttsp4_core.c
+@@ -1898,8 +1898,20 @@ static int cyttsp4_core_resume(struct device *dev)
+ 	return 0;
+ }
+ 
+-EXPORT_GPL_RUNTIME_DEV_PM_OPS(cyttsp4_pm_ops,
+-			      cyttsp4_core_suspend, cyttsp4_core_resume, NULL);
++/*
++ * Probe leaves the controller scanning while runtime PM already counts it as
++ * suspended, so system sleep cannot rely on the runtime state: put it to deep
++ * sleep here (a no-op if it already is) and wake it only if someone uses it.
++ */
++static int cyttsp4_core_system_resume(struct device *dev)
++{
++	return pm_runtime_active(dev) ? cyttsp4_core_resume(dev) : 0;
++}
++
++EXPORT_GPL_DEV_PM_OPS(cyttsp4_pm_ops) = {
++	SYSTEM_SLEEP_PM_OPS(cyttsp4_core_suspend, cyttsp4_core_system_resume)
++	RUNTIME_PM_OPS(cyttsp4_core_suspend, cyttsp4_core_resume, NULL)
++};
+ 
+ static int cyttsp4_mt_open(struct input_dev *input)
+ {
+-- 
+2.34.1
+

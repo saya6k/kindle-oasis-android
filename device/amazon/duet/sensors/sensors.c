@@ -21,18 +21,27 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/ioctl.h>
 #include <time.h>
 #include <unistd.h>
 
 #include <cutils/properties.h>
 #include <hardware/hardware.h>
 #include <hardware/sensors.h>
+#include <linux/iio/events.h>
 #include <log/log.h>
 
 #define IIO_DIR "/sys/bus/iio/devices/"
 #define IIO_NAME "bma222e"
 #define ACC_HANDLE 1
-#define MIN_DELAY_MS 20
+/*
+ * Rotation asks for 15 Hz, and reading that often took 3% of the CPU all day. Sample at 5 Hz for
+ * ACTIVE_MS after the chip's motion interrupt and not at all while it lies still. KindleOS uses
+ * the chip's orientation interrupt the same way.
+ */
+#define MIN_DELAY_MS 200
+#define ACTIVE_MS 3000
+#define MOTION_THRESHOLD "2"
 #define MAX_DELAY_MS 200
 
 /* bst_axis_remap_tab_dft in the driver: target axis i = sign[i] * source[src[i]]. */
@@ -67,6 +76,9 @@ struct accel_device {
     int pending_flushes;
     float scale; /* m/s^2 per LSB */
     int place;
+    int motion_fd; /* -1: no motion events, always sample at delay_ms */
+    int64_t active_until;
+    int64_t last_sample;
 };
 
 static char acc_dir[96];
@@ -108,6 +120,31 @@ static int read_acc(const char *file, char *buf, size_t size) {
     return read_text(path, buf, size);
 }
 
+static int write_acc(const char *file, const char *value) {
+    char path[128];
+    snprintf(path, sizeof(path), "%s%s", acc_dir, file);
+    int fd = open(path, O_WRONLY | O_CLOEXEC);
+    if (fd < 0) return -errno;
+    int err = write(fd, value, strlen(value)) < 0 ? -errno : 0;
+    close(fd);
+    return err;
+}
+
+static int open_motion_events(void) {
+    char path[32];
+    int events = -1;
+    snprintf(path, sizeof(path), "/dev/%s", acc_dir + strlen(IIO_DIR));
+    path[strcspn(path + 5, "/") + 5] = '\0';
+    int fd = open(path, O_RDONLY | O_CLOEXEC);
+    if (fd < 0 || ioctl(fd, IIO_GET_EVENT_FD_IOCTL, &events) < 0) {
+        ALOGW("no motion events from %s: %s", path, strerror(errno));
+        events = -1;
+    }
+    if (fd >= 0) close(fd);
+    if (events >= 0) fcntl(events, F_SETFL, O_NONBLOCK);
+    return events;
+}
+
 static int current_place(void) {
     char value[PROPERTY_VALUE_MAX];
     if (property_get("debug.duet.accel.place", value, NULL) <= 0)
@@ -141,6 +178,17 @@ static int accel_activate(struct sensors_poll_device_t *d, int handle, int enabl
     if (handle != ACC_HANDLE) return -EINVAL;
     pthread_mutex_lock(&dev->lock);
     if (enabled) dev->place = current_place();
+    if (dev->motion_fd >= 0) {
+        if (enabled && !dev->enabled)
+            write_acc("events/in_accel_x_roc_either_value", MOTION_THRESHOLD);
+        int err = write_acc("events/in_accel_x_roc_either_en", enabled ? "1" : "0");
+        if (err) {
+            ALOGW("motion events: %s", strerror(-err));
+            close(dev->motion_fd);
+            dev->motion_fd = -1;
+        }
+    }
+    dev->active_until = now_ns() + ACTIVE_MS * 1000000LL;
     dev->enabled = enabled != 0;
     pthread_mutex_unlock(&dev->lock);
     wake_poll(dev);
@@ -192,18 +240,33 @@ static int accel_poll(struct sensors_poll_device_t *d, sensors_event_t *data, in
             return 1;
         }
         int enabled = dev->enabled;
-        int timeout = enabled ? dev->delay_ms : -1;
+        int motion_fd = dev->motion_fd;
+        int64_t now = now_ns();
+        int idle = motion_fd >= 0 && now >= dev->active_until;
+        int64_t due = dev->last_sample + dev->delay_ms * 1000000LL;
+        int timeout = !enabled || idle ? -1 : due > now ? (int)((due - now) / 1000000) + 1 : 0;
         pthread_mutex_unlock(&dev->lock);
 
-        struct pollfd pfd = { .fd = dev->wake[0], .events = POLLIN };
-        int n = poll(&pfd, 1, timeout);
+        struct pollfd pfd[2] = {
+            { .fd = dev->wake[0], .events = POLLIN },
+            { .fd = motion_fd, .events = POLLIN }, /* poll() skips -1 */
+        };
+        int n = poll(pfd, 2, timeout);
         if (n < 0 && errno != EINTR) return -errno;
         if (n > 0) {
             char drain[16];
-            while (read(dev->wake[0], drain, sizeof(drain)) > 0) {}
+            struct iio_event_data events[8];
+            if (pfd[0].revents) while (read(dev->wake[0], drain, sizeof(drain)) > 0) {}
+            if (pfd[1].revents) {
+                while (read(motion_fd, events, sizeof(events)) > 0) {}
+                pthread_mutex_lock(&dev->lock);
+                dev->active_until = now_ns() + ACTIVE_MS * 1000000LL;
+                pthread_mutex_unlock(&dev->lock);
+            }
             continue;
         }
         if (n != 0 || !enabled) continue;
+        dev->last_sample = now_ns();
 
         static const char *const axes[3] = {"in_accel_x_raw", "in_accel_y_raw", "in_accel_z_raw"};
         char buf[32];
@@ -234,6 +297,7 @@ static int accel_close(struct hw_device_t *d) {
     struct accel_device *dev = (struct accel_device *)d;
     close(dev->wake[0]);
     close(dev->wake[1]);
+    if (dev->motion_fd >= 0) close(dev->motion_fd);
     pthread_mutex_destroy(&dev->lock);
     free(dev);
     return 0;
@@ -272,6 +336,7 @@ static int accel_open(const struct hw_module_t *module, const char *id, struct h
     dev->scale = strtof(buf, NULL);
     accel.resolution = dev->scale;
     dev->place = current_place();
+    dev->motion_fd = open_motion_events();
 
     dev->device.common.tag = HARDWARE_DEVICE_TAG;
     dev->device.common.version = SENSORS_DEVICE_API_VERSION_1_3;

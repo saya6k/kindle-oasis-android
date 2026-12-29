@@ -434,11 +434,12 @@ class DuetComposerHal : public ComposerHal {
                     property_get_bool("sys.kindle.epd.no_flash_dialog", false);
             auto skipGc16Replace = [&](const duet::Rect& r) {
                 if (softOverlay) return true;
-                // Transient navigation bar (full-width bottom strip): show/hide
-                // with a normal exact update instead of flashing GC16 black.
+                // Transient full-width strips along an edge (navigation bar at the
+                // bottom, volume at the top): show/hide with a normal exact update
+                // instead of flashing GC16 black.
                 const int h = r.bottom - r.top;
                 return canvas_.width > 0 && r.left == 0 && r.right == canvas_.width
-                        && r.bottom == canvas_.height && h > 0 && h <= 128;
+                        && (r.top == 0 || r.bottom == canvas_.height) && h > 0 && h <= 128;
             };
             std::vector<duet::Rect> replacedRects;
             for (const auto& kv : curFrames) {

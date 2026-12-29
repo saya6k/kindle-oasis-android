@@ -49,11 +49,14 @@ Panel::Panel(int width, int height) : width_(width), height_(height) {
     setPolicy(policy_);
 }
 void Panel::setPolicy(const PanelPolicy& policy) {
-    if (policy.contrast != policy_.contrast ||
-        policy.darkEnhance != policy_.darkEnhance ||
-        policy.lightFilter != policy_.lightFilter)
-        invalid_ = true;
+    const bool sameTone = policy.contrast == policy_.contrast &&
+            policy.darkEnhance == policy_.darkEnhance &&
+            policy.lightFilter == policy_.lightFilter;
+    if (!sameTone) invalid_ = true;
     policy_ = policy;
+    // Called for every frame; the tables cost 512 pow() and cbrt() calls.
+    if (sameTone && tonesReady_) return;
+    tonesReady_ = true;
     panelLevels(policy_.contrast, levels_, policy_.darkEnhance, policy_.lightFilter);
     int luma = 0;
     for (int k = 0; k < 15; ++k) {
@@ -177,7 +180,7 @@ void Panel::present(const Rect* damage, size_t count, uint8_t* fb, size_t fbStri
             std::memcpy(fb + size_t(y) * fbStride, t, size_t(width_));
         }
         invalid_ = false;
-        pending_ = touched_ = replacePending_ = {0, 0, 0, 0};
+        pending_ = touched_ = replacePending_ = owed_ = {0, 0, 0, 0};
         debt_.assign(debt_.size(), 0);   // this GC16 covers the screen
         updates->push_back({screen, Waveform::Gc16, true});
         return;
@@ -267,6 +270,7 @@ void Panel::present(const Rect* damage, size_t count, uint8_t* fb, size_t fbStri
             for (int ty = merged.top / kTile; ty <= (merged.bottom - 1) / kTile; ++ty)
                 for (int tx = merged.left / kTile; tx <= (merged.right - 1) / kTile; ++tx)
                     debt_[size_t(ty) * tilesX_ + tx] = 0;
+            if (contains(merged, owed_)) owed_ = {0, 0, 0, 0};
             updates->push_back({merged, Waveform::Gc16, true});
         }
         replacePending_ = {0, 0, 0, 0};
@@ -343,11 +347,27 @@ PanelUpdate Panel::charge(PanelUpdate update) {
     if (isEmpty(owed)) return update;
     if (owed.right > width_) owed.right = width_;
     if (owed.bottom > height_) owed.bottom = height_;
+    if (!isPage(r)) {
+        owed_ = bounds(owed_, owed);
+        return update;
+    }
     const Rect clear = bounds(owed, r);
+    if (contains(clear, owed_)) owed_ = {0, 0, 0, 0};
     for (int ty = clear.top / kTile; ty <= (clear.bottom - 1) / kTile; ++ty)
         for (int tx = clear.left / kTile; tx <= (clear.right - 1) / kTile; ++tx)
             debt_[size_t(ty) * tilesX_ + tx] = 0;
     return {clear, Waveform::Gc16, true};
+}
+bool Panel::clearOwed(PanelUpdate* update) {
+    if (isEmpty(owed_) || invalid_ || stale_ || pending()) return false;
+    const Rect r = owed_;
+    owed_ = {0, 0, 0, 0};
+    for (int ty = r.top / kTile; ty <= (r.bottom - 1) / kTile; ++ty)
+        for (int tx = r.left / kTile; tx <= (r.right - 1) / kTile; ++tx)
+            debt_[size_t(ty) * tilesX_ + tx] = 0;
+    // The framebuffer already holds the picture here.
+    *update = {r, Waveform::Gc16, true};
+    return true;
 }
 void Panel::repaint(uint8_t* fb, size_t fbStride, PanelUpdate* update) {
     for (int y = 0; y < height_; ++y) {
@@ -363,7 +383,7 @@ void Panel::repaint(uint8_t* fb, size_t fbStride, PanelUpdate* update) {
     // -- the sleep picture -- and that is still true of a repaint which does not
     // read the canvas at all; the next frame has to take the whole canvas.
     invalid_ = false;
-    pending_ = touched_ = replacePending_ = {0, 0, 0, 0};
+    pending_ = touched_ = replacePending_ = owed_ = {0, 0, 0, 0};
     debt_.assign(debt_.size(), 0);
     *update = {Rect{0, 0, width_, height_}, Waveform::Gc16, true};
 }

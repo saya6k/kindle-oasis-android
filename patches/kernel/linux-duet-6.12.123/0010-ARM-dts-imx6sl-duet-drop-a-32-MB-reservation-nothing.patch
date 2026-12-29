@@ -1,0 +1,31 @@
+From fe6fd785c0b04c1f2fd32858d97614a13c0e3820 Mon Sep 17 00:00:00 2001
+From: saya6k <saya6k@users.noreply.github.com>
+Date: Thu, 24 Dec 2026 19:07:31 +0900
+Subject: [PATCH] ARM: dts: imx6sl-duet: drop a 32 MB reservation nothing used
+
+The linux,cma node had no compatible, so it was set aside next to the default CMA area.
+
+Co-Authored-By: Claude Code <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01Y1zycYnSPwWiipUhh5ohQg
+---
+ arch/arm/boot/dts/nxp/imx/imx6sl-duet.dts | 4 ----
+ 1 file changed, 4 deletions(-)
+
+diff --git a/arch/arm/boot/dts/nxp/imx/imx6sl-duet.dts b/arch/arm/boot/dts/nxp/imx/imx6sl-duet.dts
+index 35078103d..d7b173fc5 100644
+--- a/arch/arm/boot/dts/nxp/imx/imx6sl-duet.dts
++++ b/arch/arm/boot/dts/nxp/imx/imx6sl-duet.dts
+@@ -115,10 +115,6 @@ reserved-memory {
+ 		#address-cells = <1>;
+ 		#size-cells = <1>;
+ 		ranges;
+-		linux,cma {
+-			size = <0x2000000>;
+-		};
+-
+ 		/*
+ 		 * Where the stock kernel keeps its printk ring (log_pos_goal=0x8fff0000,
+ 		 * 32 KiB): after a reset it copies the old contents to /proc/printkbuf,
+-- 
+2.34.1
+

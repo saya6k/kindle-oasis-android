@@ -10,8 +10,14 @@ import android.content.IntentFilter;
 import android.content.pm.ActivityInfo;
 import android.content.pm.PackageManager;
 import android.content.pm.ResolveInfo;
+import android.graphics.Bitmap;
+import android.graphics.Canvas;
 import android.graphics.Color;
+import android.graphics.ColorMatrix;
+import android.graphics.ColorMatrixColorFilter;
+import android.graphics.Paint;
 import android.graphics.Typeface;
+import android.graphics.drawable.BitmapDrawable;
 import android.graphics.drawable.ColorDrawable;
 import android.graphics.drawable.Drawable;
 import android.os.BatteryManager;
@@ -48,12 +54,28 @@ public class HomeActivity extends Activity {
     private static final String PKG_FILES = "com.android.documentsui";
     private static final String PKG_SETTINGS = "com.android.settings";
 
+    private static final int ICON_DP = 68;
+
     private final List<AppEntry> entries = new ArrayList<>();
     private AppAdapter adapter;
     private TextView timeView;
     private TextView dateView;
     private TextView batteryView;
     private boolean receiverRegistered;
+    private boolean resumed;
+    private boolean appsStale = true;
+
+    // Kept for the activity's lifetime: listing the apps decodes every icon, so it is only
+    // repeated when an app changed.
+    private final BroadcastReceiver appsReceiver = new BroadcastReceiver() {
+        @Override
+        public void onReceive(Context context, Intent intent) {
+            appsStale = true;
+            if (resumed) {
+                reloadApps();
+            }
+        }
+    };
 
     private final BroadcastReceiver tickReceiver = new BroadcastReceiver() {
         @Override
@@ -70,6 +92,11 @@ public class HomeActivity extends Activity {
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
+        IntentFilter packages = new IntentFilter(Intent.ACTION_PACKAGE_ADDED);
+        packages.addAction(Intent.ACTION_PACKAGE_REMOVED);
+        packages.addAction(Intent.ACTION_PACKAGE_CHANGED);
+        packages.addDataScheme("package");
+        registerReceiver(appsReceiver, packages);
         getWindow().setBackgroundDrawable(new ColorDrawable(Color.WHITE));
 
         LinearLayout root = new LinearLayout(this);
@@ -154,12 +181,22 @@ public class HomeActivity extends Activity {
             }
         }
         updateClock();
-        reloadApps();
+        resumed = true;
+        if (appsStale) {
+            reloadApps();
+        }
+    }
+
+    @Override
+    protected void onDestroy() {
+        super.onDestroy();
+        unregisterReceiver(appsReceiver);
     }
 
     @Override
     protected void onPause() {
         super.onPause();
+        resumed = false;
         if (receiverRegistered) {
             unregisterReceiver(tickReceiver);
             receiverRegistered = false;
@@ -190,6 +227,7 @@ public class HomeActivity extends Activity {
     }
 
     private void reloadApps() {
+        appsStale = false;
         PackageManager pm = getPackageManager();
         Intent query = new Intent(Intent.ACTION_MAIN);
         query.addCategory(Intent.CATEGORY_LAUNCHER);
@@ -205,7 +243,7 @@ public class HomeActivity extends Activity {
                 continue;
             }
             String label = info.loadLabel(pm).toString();
-            Drawable icon = info.loadIcon(pm);
+            Drawable icon = einkIcon(info.loadIcon(pm));
             int priority = 10;
             if (PKG_BROWSER.equals(activity.packageName)) {
                 label = getString(R.string.label_browser);
@@ -235,6 +273,26 @@ public class HomeActivity extends Activity {
         entries.clear();
         entries.addAll(fresh);
         adapter.notifyDataSetChanged();
+    }
+
+    /** An icon for a grey panel: in greys with more contrast, drawn once as a bitmap. */
+    private Drawable einkIcon(Drawable icon) {
+        final int size = dp(ICON_DP);
+        final Bitmap bitmap = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888);
+        final Canvas canvas = new Canvas(bitmap);
+        final ColorMatrix grey = new ColorMatrix();
+        grey.setSaturation(0);
+        final float c = 1.5f;
+        final float o = 127.5f * (1 - c);
+        grey.postConcat(new ColorMatrix(new float[] {
+                c, 0, 0, 0, o, 0, c, 0, 0, o, 0, 0, c, 0, o, 0, 0, 0, 1, 0}));
+        final Paint paint = new Paint();
+        paint.setColorFilter(new ColorMatrixColorFilter(grey));
+        canvas.saveLayer(null, paint);
+        icon.setBounds(0, 0, size, size);
+        icon.draw(canvas);
+        canvas.restore();
+        return new BitmapDrawable(getResources(), bitmap);
     }
 
     private void launch(AppEntry entry) {
@@ -297,7 +355,7 @@ public class HomeActivity extends Activity {
                 item.setPadding(dp(8), dp(8), dp(8), dp(8));
 
                 ImageView icon = new ImageView(HomeActivity.this);
-                icon.setLayoutParams(new LinearLayout.LayoutParams(dp(68), dp(68)));
+                icon.setLayoutParams(new LinearLayout.LayoutParams(dp(ICON_DP), dp(ICON_DP)));
                 icon.setScaleType(ImageView.ScaleType.FIT_CENTER);
                 item.addView(icon);
 

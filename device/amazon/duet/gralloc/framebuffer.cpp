@@ -279,6 +279,14 @@ void settleLocked(Device* d) {
     if (send(d, update)) { ++d->failures; d->panel->invalidate(); d->recover = !d->asleep; }
     pthread_cond_broadcast(&d->wake);
 }
+// Caller holds the lock.
+void clearOwedLocked(Device* d) {
+    duet::PanelUpdate update{};
+    if (!d->panel->clearOwed(&update)) return;
+    if (send(d, update)) { ++d->failures; d->panel->invalidate(); d->recover = !d->asleep; }
+    d->lastUpdateNs = nanoseconds();
+    pthread_cond_broadcast(&d->wake);
+}
 // The panel holds something this process does not know, and the repaint is this
 // process's to make rather than the next frame's -- there may be no next frame.
 // One GC16 of the whole screen, from the picture the last frame asked for
@@ -383,8 +391,10 @@ void* settleLoop(void* pointer) {
             if (d->finished == d->marker) pthread_cond_broadcast(&d->wake);  // opsSleep may be waiting
             continue;
         }
-        if (!d->panel->pending() && !d->recover && !d->refresh) { pthread_cond_wait(&d->wake, &d->lock); continue; }
-        const int64_t due = d->lastUpdateNs + d->settleNs;
+        const bool work = d->panel->pending() || d->recover || d->refresh;
+        if (!work && (!d->panel->owing() || d->asleep)) { pthread_cond_wait(&d->wake, &d->lock); continue; }
+        // Clearing ghosts waits until the reader has let go for a while.
+        const int64_t due = d->lastUpdateNs + (work ? d->settleNs : 1500000000LL);
         if (nanoseconds() < due) {
             const timespec until{time_t(due / 1000000000), long(due % 1000000000)};
             pthread_cond_timedwait(&d->wake, &d->lock, &until);
@@ -395,7 +405,8 @@ void* settleLoop(void* pointer) {
         // reads the pixels when it starts an update. The same wait serves the
         // repaint, which gives a frame that is on its way the chance to do it
         // instead, in its own waveform and without a second flash.
-        if (d->refresh) refreshLocked(d); else if (d->recover) recoverLocked(d); else settleLocked(d);
+        if (d->refresh) refreshLocked(d); else if (d->recover) recoverLocked(d);
+        else if (work) settleLocked(d); else clearOwedLocked(d);
     }
     pthread_mutex_unlock(&d->lock);
     return nullptr;
