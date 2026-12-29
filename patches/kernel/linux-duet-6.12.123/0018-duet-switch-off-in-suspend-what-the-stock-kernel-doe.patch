@@ -1,0 +1,713 @@
+From 454fde5078c91eb1f0bd0accf9edf55fdc5699a0 Mon Sep 17 00:00:00 2001
+From: saya6k <saya6k@users.noreply.github.com>
+Date: Tue, 29 Dec 2026 23:03:14 +0000
+Subject: [PATCH 18/18] duet: switch off in suspend what the stock kernel does
+
+Suspend to RAM drew far more than the 2.0 mA of the stock kernel. Do what
+that one does around it: I/O pads at 1.8 V, eMMC, panel logic, touch
+controller and (without a cable) USB PHY supplies off with their pads
+low, LDO7 at 1.8 V, BUCK1 and BUCK2 in dynamic standby, the display power
+domain and the unused SoC regulators off, the UIC's ADC off, and the
+cover, Bluetooth and UART3 pins at the levels stock leaves them at.
+
+Android 17 on this board now sleeps at about 2.1 mA, over 5.6 hours on
+battery with the screen off. One reset during a test sleep remains
+unexplained; it did not come back in 580 further sleeps.
+
+pm_imx6.duet_sleep=0 on the kernel command line, or written to
+/sys/module/pm_imx6/parameters/duet_sleep, turns it off, except for LDO7
+and the UART3 pad settings.
+
+Co-Authored-By: Claude Code <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01Y1zycYnSPwWiipUhh5ohQg
+---
+ arch/arm/boot/dts/nxp/imx/imx6sl-duet.dts   |   8 +-
+ arch/arm/mach-imx/pm-imx6.c                 | 257 ++++++++++++++++++++
+ arch/arm/mach-imx/suspend-imx6.S            |  24 ++
+ drivers/input/touchscreen/cyttsp4_core.c    |  46 +++-
+ drivers/input/touchscreen/cyttsp4_core.h    |   1 +
+ drivers/mfd/max77696-duet-i2c.c             |  40 ++-
+ drivers/regulator/max77696-duet-regulator.c |  95 +++++++-
+ 7 files changed, 460 insertions(+), 11 deletions(-)
+
+diff --git a/arch/arm/boot/dts/nxp/imx/imx6sl-duet.dts b/arch/arm/boot/dts/nxp/imx/imx6sl-duet.dts
+index d7b173fc5..d256596b4 100644
+--- a/arch/arm/boot/dts/nxp/imx/imx6sl-duet.dts
++++ b/arch/arm/boot/dts/nxp/imx/imx6sl-duet.dts
+@@ -274,10 +274,10 @@ MX6SL_PAD_EPDC_PWRSTAT__GPIO2_IO13 0x80000000
+ 		/* Broadcom BCM4343W Bluetooth on UART3 (stock uart3_iomux_config.c). */
+ 		pinctrl_uart3: uart3grp {
+ 			fsl,pins = <
+-				MX6SL_PAD_EPDC_VCOM0__UART3_RX_DATA 0x1b0b1
+-				MX6SL_PAD_EPDC_VCOM1__UART3_TX_DATA 0x1b0b1
+-				MX6SL_PAD_EPDC_BDR0__UART3_RTS_B 0x1b0b1
+-				MX6SL_PAD_EPDC_BDR1__UART3_CTS_B 0x1b0b1
++				MX6SL_PAD_EPDC_VCOM0__UART3_RX_DATA 0x41b0b0
++				MX6SL_PAD_EPDC_VCOM1__UART3_TX_DATA 0x4130b0
++				MX6SL_PAD_EPDC_BDR0__UART3_RTS_B 0x41b0b0
++				MX6SL_PAD_EPDC_BDR1__UART3_CTS_B 0x41b0b0
+ 			>;
+ 		};
+ 
+diff --git a/arch/arm/mach-imx/pm-imx6.c b/arch/arm/mach-imx/pm-imx6.c
+index 26f65598e..613e2d2bf 100644
+--- a/arch/arm/mach-imx/pm-imx6.c
++++ b/arch/arm/mach-imx/pm-imx6.c
+@@ -12,6 +12,7 @@
+ #include <linux/genalloc.h>
+ #include <linux/irqchip/arm-gic.h>
+ #include <linux/mfd/syscon.h>
++#include <linux/moduleparam.h>
+ #include <linux/mfd/syscon/imx6q-iomuxc-gpr.h>
+ #include <linux/of.h>
+ #include <linux/of_address.h>
+@@ -597,8 +598,166 @@ struct imx6_cpu_pm_info {
+ 	u32 mmdc_io_val[MX6_MAX_MMDC_IO_NUM][3]; /* To save offset, value, low power settings */
+ 	u32 mmdc_num; /* Number of MMDC registers which need saved/restored. */
+ 	u32 mmdc_val[MX6_MAX_MMDC_NUM][2];
++	u32 duet_gpio1_p; /* 0: leave the I/O pad voltage alone */
++	u32 duet_gpio1_v;
+ } __aligned(8);
+ 
++/*
++ * Kindle Oasis (duet): what the stock kernel also does around a suspend to RAM.
++ * Bit 0: I/O pads at 1.8 V instead of 3.3 V (GPIO1_22), in suspend-imx6.S.
++ * Bit 1: eMMC supplies off (GPIO4_17 3.2 V, GPIO4_23 1.8 V), its pads low.
++ * pm_imx6.duet_sleep=0 on the command line turns all of it off.
++ */
++#define DUET_SLEEP_IO_1V8	BIT(0)
++#define DUET_SLEEP_EMMC_OFF	BIT(1)
++#define DUET_SLEEP_2P5_OFF	BIT(2)
++#define DUET_SLEEP_ANALOG	BIT(3)	/* 3P0 off, current limits, USB clock off */
++#define DUET_SLEEP_DISP_OFF	BIT(4)	/* display power domain off */
++#define DUET_SLEEP_RAILS_OFF	BIT(5)	/* panel, touch and USB PHY supplies off */
++#define DUET_ANATOP_BASE	0x020c8000
++#define DUET_GPC_BASE		0x020dc000
++unsigned int duet_sleep = 0x3f; /* also read by the MAX77696 and touch drivers */
++static void __iomem *duet_anatop, *duet_gpc;
++static u32 duet_ccgr3, duet_ccgr6, duet_pup, duet_3p0;
++module_param(duet_sleep, uint, 0644);
++
++#define DUET_GPIO1_BASE		0x0209c000
++#define DUET_GPIO4_BASE		0x020a8000
++#define DUET_GPIO5_BASE		0x020ac000
++#define DUET_EMMC_3V2		BIT(17)			/* GPIO4 */
++#define DUET_EMMC_1V8		BIT(23)			/* GPIO4 */
++#define DUET_SD2_GPIO4		GENMASK(31, 27)		/* RST, DAT3, 6, 1, 5 */
++#define DUET_SD2_GPIO5		GENMASK(5, 0)		/* DAT7, 0, 4, 2, CMD, CLK */
++#define DUET_SD2_MUX		0x254			/* CLK ... RST */
++#define DUET_SD2_PAD		0x55c
++#define DUET_SD2_PADS		11
++#define DUET_PAD_SUSPEND	0x13070			/* 100k down, as stock */
++
++static void __iomem *duet_gpio4, *duet_gpio5, *duet_iomuxc;
++/* mux register: EPDC D0-D7, GDCLK, GDOE, GDSP, SDCE0, SDCLK, SDLE, SDOE, touch INTB */
++static const u16 duet_epdc_mux[] = {
++	0x090, 0x094, 0x0b0, 0x0b4, 0x0b8, 0x0bc, 0x0c0, 0x0c4,
++	0x0d0, 0x0d4, 0x0dc, 0x100, 0x110, 0x114, 0x118, 0x1a0,
++};
++/* pad register - mux register */
++#define DUET_EPDC_PAD(i)	(duet_epdc_mux[i] == 0x1a0 ? 0x308 : 0x2f0)
++static u32 duet_epdc[ARRAY_SIZE(duet_epdc_mux)][2];
++static u32 duet_sd2[DUET_SD2_PADS][2], duet_gpio_save[4];
++
++/* The panel's logic supply is off: nothing may feed it through its inputs. */
++static void duet_epdc_pads_off(void)
++{
++	int i;
++
++	for (i = 0; i < ARRAY_SIZE(duet_epdc_mux); i++) {
++		void __iomem *mux = duet_iomuxc + duet_epdc_mux[i];
++
++		duet_epdc[i][0] = readl(mux);
++		duet_epdc[i][1] = readl(mux + DUET_EPDC_PAD(i));
++		writel(DUET_PAD_SUSPEND, mux + DUET_EPDC_PAD(i));
++		writel(5, mux);
++	}
++}
++
++static void duet_epdc_pads_on(void)
++{
++	int i;
++
++	for (i = 0; i < ARRAY_SIZE(duet_epdc_mux); i++) {
++		void __iomem *mux = duet_iomuxc + duet_epdc_mux[i];
++
++		writel(duet_epdc[i][1], mux + DUET_EPDC_PAD(i));
++		writel(duet_epdc[i][0], mux);
++	}
++}
++
++#define DUET_GPIO2_BASE		0x020a0000
++#define DUET_GPIO_DIR		4
++#define DUET_BT_REG_ON		BIT(19)			/* GPIO2 */
++#define DUET_COVER_GPIO2	(BIT(9) | BIT(12))	/* OTG_SW, BOOST */
++#define DUET_COVER_SCL		BIT(7)			/* GPIO2 */
++#define DUET_COVER_VBUS		BIT(16)			/* GPIO4 */
++#define DUET_BT_DEV_WAKE	BIT(13)			/* GPIO5 */
++#if IS_ENABLED(CONFIG_POWER_SODA_DUET)
++extern bool duet_soda_is_docked(void);
++#else
++static inline bool duet_soda_is_docked(void) { return false; }
++#endif
++
++static void __iomem *duet_gpio2;
++static u32 duet_pins[5];
++
++/* KindleOS drives these low where our drivers leave them floating or high. */
++static void duet_pins_off(void)
++{
++	duet_pins[0] = readl(duet_gpio2);
++	duet_pins[1] = readl(duet_gpio2 + DUET_GPIO_DIR);
++	duet_pins[2] = readl(duet_gpio4);
++	duet_pins[3] = readl(duet_gpio4 + DUET_GPIO_DIR);
++	duet_pins[4] = readl(duet_gpio5);
++	if (!duet_soda_is_docked()) {
++		writel(duet_pins[0] & ~DUET_COVER_GPIO2, duet_gpio2);
++		writel((duet_pins[1] | DUET_COVER_GPIO2) & ~DUET_COVER_SCL,
++		       duet_gpio2 + DUET_GPIO_DIR);
++		writel(duet_pins[2] & ~DUET_COVER_VBUS, duet_gpio4);
++		writel(duet_pins[3] | DUET_COVER_VBUS, duet_gpio4 + DUET_GPIO_DIR);
++	}
++	/* active low: only with the chip off, or it would be kept awake */
++	if (!(duet_pins[0] & DUET_BT_REG_ON))
++		writel(duet_pins[4] & ~DUET_BT_DEV_WAKE, duet_gpio5);
++}
++
++static void duet_pins_on(void)
++{
++	writel(duet_pins[4], duet_gpio5);
++	writel(duet_pins[3], duet_gpio4 + DUET_GPIO_DIR);
++	writel(duet_pins[2], duet_gpio4);
++	writel(duet_pins[1], duet_gpio2 + DUET_GPIO_DIR);
++	writel(duet_pins[0], duet_gpio2);
++}
++
++static void duet_emmc_off(void)
++{
++	int i;
++
++	duet_gpio_save[0] = readl(duet_gpio4);
++	duet_gpio_save[1] = readl(duet_gpio4 + 4);
++	duet_gpio_save[2] = readl(duet_gpio5);
++	duet_gpio_save[3] = readl(duet_gpio5 + 4);
++	writel(duet_gpio_save[0] & ~DUET_SD2_GPIO4, duet_gpio4);
++	writel(duet_gpio_save[1] | DUET_SD2_GPIO4, duet_gpio4 + 4);
++	writel(duet_gpio_save[2] & ~DUET_SD2_GPIO5, duet_gpio5);
++	writel(duet_gpio_save[3] | DUET_SD2_GPIO5, duet_gpio5 + 4);
++	for (i = 0; i < DUET_SD2_PADS; i++) {
++		duet_sd2[i][0] = readl(duet_iomuxc + DUET_SD2_MUX + 4 * i);
++		duet_sd2[i][1] = readl(duet_iomuxc + DUET_SD2_PAD + 4 * i);
++		writel(DUET_PAD_SUSPEND, duet_iomuxc + DUET_SD2_PAD + 4 * i);
++		writel(5, duet_iomuxc + DUET_SD2_MUX + 4 * i);
++	}
++	writel(readl(duet_gpio4) & ~DUET_EMMC_1V8, duet_gpio4);
++	mdelay(2);	/* takes longer to drain */
++	writel(readl(duet_gpio4) & ~DUET_EMMC_3V2, duet_gpio4);
++}
++
++static void duet_emmc_on(void)
++{
++	int i;
++
++	/* 3.2 V first, so that nothing feeds back */
++	writel(readl(duet_gpio4) | DUET_EMMC_3V2, duet_gpio4);
++	udelay(200);
++	writel(readl(duet_gpio4) | DUET_EMMC_1V8, duet_gpio4);
++	udelay(200);
++	for (i = 0; i < DUET_SD2_PADS; i++) {
++		writel(duet_sd2[i][1], duet_iomuxc + DUET_SD2_PAD + 4 * i);
++		writel(duet_sd2[i][0], duet_iomuxc + DUET_SD2_MUX + 4 * i);
++	}
++	writel(duet_gpio_save[1], duet_gpio4 + 4);
++	writel(duet_gpio_save[0], duet_gpio4);
++	writel(duet_gpio_save[3], duet_gpio5 + 4);
++	writel(duet_gpio_save[2], duet_gpio5);
++}
++
+ void imx6_set_int_mem_clk_lpm(bool enable)
+ {
+ 	u32 val = readl_relaxed(ccm_base + CGPR);
+@@ -831,8 +990,12 @@ static void imx6_qspi_restore(struct qspi_regs *pregs, int reg_num)
+ 		writel_relaxed(pregs[i].value, qspi_base + pregs[i].offset);
+ }
+ 
++static unsigned int duet_sleep_begin(void);
++static void duet_sleep_end(unsigned int on);
++
+ static int imx6q_pm_enter(suspend_state_t state)
+ {
++	unsigned int duet;
+ 	unsigned int console_saved_reg[10] = {0};
+ 	static unsigned int ccm_ccgr4, ccm_ccgr6;
+ 
+@@ -914,7 +1077,9 @@ static int imx6q_pm_enter(suspend_state_t state)
+ 		}
+ 
+ 		/* Zzz ... */
++		duet = duet_sleep_begin();
+ 		cpu_suspend(0, imx6q_suspend_finish);
++		duet_sleep_end(duet);
+ 
+ 		if (cpu_is_imx6sx() && imx_gpc_is_mf_mix_off()) {
+ 			writel_relaxed(ccm_ccgr4, ccm_base + CCGR4);
+@@ -1062,6 +1227,98 @@ void __init imx6_pm_map_io(void)
+ 		(MX6Q_L2_BASE_ADDR & 0xFFF00000) | TT_ATTRIB_NON_CACHEABLE_1M;
+ }
+ 
++static unsigned int duet_sleep_begin(void)
++{
++	struct imx6_cpu_pm_info *pm_info = suspend_ocram_base;
++	unsigned int on = duet_iomuxc && imx6_suspend_in_ocram_fn ? duet_sleep : 0;
++
++	if (on & DUET_SLEEP_RAILS_OFF) {
++		duet_epdc_pads_off();
++		duet_pins_off();
++	}
++	if (on & DUET_SLEEP_EMMC_OFF)
++		duet_emmc_off();
++	/*
++	 * The stock kernel lets VDD2P5 drop and pulls it down, where
++	 * imx_anatop_pre_suspend() keeps its weak regulator running.
++	 */
++	if (on & DUET_SLEEP_2P5_OFF) {
++		writel(BIT(18), duet_anatop + 0x138);	/* no weak 2P5 */
++		writel(BIT(3), duet_anatop + 0x134);	/* 2P5 pull-down */
++		writel(BIT(29), duet_anatop + 0x148);	/* no FET overdrive */
++	}
++	if (on & DUET_SLEEP_ANALOG) {
++		duet_3p0 = readl(duet_anatop + 0x120);
++		writel(BIT(0), duet_anatop + 0x128);
++		writel(BIT(2), duet_anatop + 0x114);
++		writel(BIT(2), duet_anatop + 0x124);
++		writel(BIT(2), duet_anatop + 0x134);
++		duet_pup = readl(duet_gpc + 0x2a4);
++		writel(0x3f3f, duet_gpc + 0x2a4);
++		duet_ccgr6 = readl(ccm_base + 0x80);
++		writel(duet_ccgr6 & ~0x3, ccm_base + 0x80);
++	}
++	if (on & DUET_SLEEP_DISP_OFF) {
++		duet_ccgr3 = readl(ccm_base + 0x74);
++		writel(duet_ccgr3 | 0xffc, ccm_base + 0x74);
++		writel(0xffffffff, duet_gpc + 0x244);
++		writel(0xffffffff, duet_gpc + 0x248);
++		writel(1, duet_gpc + 0x240);
++		writel(readl(duet_gpc) | BIT(4), duet_gpc);
++		udelay(50);
++		writel(duet_ccgr3 & ~0xffc, ccm_base + 0x74);
++	}
++	if (pm_info) {
++		pm_info->duet_gpio1_p = on & DUET_SLEEP_IO_1V8 ? DUET_GPIO1_BASE : 0;
++		pm_info->duet_gpio1_v = on & DUET_SLEEP_IO_1V8 ?
++			(u32)IMX_IO_P2V(DUET_GPIO1_BASE) : 0;
++	}
++	return on;
++}
++
++static void duet_sleep_end(unsigned int on)
++{
++	if (on & DUET_SLEEP_DISP_OFF) {
++		writel(duet_ccgr3 | 0xffc, ccm_base + 0x74);
++		writel(0, duet_gpc + 0x240);
++		writel(readl(duet_gpc) | BIT(5), duet_gpc);
++		udelay(100);
++		writel(1, duet_gpc + 0x24c);
++		writel(duet_ccgr3, ccm_base + 0x74);
++	}
++	if (on & DUET_SLEEP_ANALOG) {
++		writel(duet_ccgr6, ccm_base + 0x80);
++		writel(duet_pup, duet_gpc + 0x2a4);
++		writel(BIT(2), duet_anatop + 0x118);
++		writel(BIT(2), duet_anatop + 0x128);
++		writel(BIT(2), duet_anatop + 0x138);
++		writel(duet_3p0 & BIT(0), duet_anatop + 0x124);
++	}
++	if (on & DUET_SLEEP_2P5_OFF)
++		writel(BIT(3), duet_anatop + 0x138);
++	if (on & DUET_SLEEP_EMMC_OFF)
++		duet_emmc_on();
++	if (on & DUET_SLEEP_RAILS_OFF) {
++		duet_pins_on();
++		duet_epdc_pads_on();
++	}
++}
++
++static int __init duet_sleep_init(void)
++{
++	if (!of_machine_is_compatible("amazon,duet"))
++		return 0;
++	duet_gpio4 = ioremap(DUET_GPIO4_BASE, SZ_4K);
++	duet_gpio5 = ioremap(DUET_GPIO5_BASE, SZ_4K);
++	duet_anatop = ioremap(DUET_ANATOP_BASE, SZ_4K);
++	duet_gpc = ioremap(DUET_GPC_BASE, SZ_4K);
++	duet_gpio2 = ioremap(DUET_GPIO2_BASE, SZ_4K);
++	if (duet_gpio2 && duet_gpio4 && duet_gpio5 && duet_anatop && duet_gpc)
++		duet_iomuxc = ioremap(MX6Q_IOMUXC_BASE_ADDR, SZ_4K);
++	return 0;
++}
++late_initcall(duet_sleep_init);
++
+ static int __init imx6q_suspend_init(const struct imx6_pm_socdata *socdata)
+ {
+ 	struct imx6_cpu_pm_info *pm_info;
+diff --git a/arch/arm/mach-imx/suspend-imx6.S b/arch/arm/mach-imx/suspend-imx6.S
+index e1a2e0b90..e66ac1db4 100644
+--- a/arch/arm/mach-imx/suspend-imx6.S
++++ b/arch/arm/mach-imx/suspend-imx6.S
+@@ -65,6 +65,9 @@
+ /* below offsets depends on MX6_MAX_MMDC_IO_NUM(36) definition */
+ #define PM_INFO_MMDC_NUM_OFFSET			0x208
+ #define PM_INFO_MMDC_VAL_OFFSET			0x20C
++/* below offsets also depend on MX6_MAX_MMDC_NUM(36) definition */
++#define PM_INFO_DUET_GPIO1_P_OFFSET		0x32C
++#define PM_INFO_DUET_GPIO1_V_OFFSET		0x330
+ 
+ #define MX6Q_SRC_GPR1	0x20
+ #define MX6Q_SRC_GPR2	0x24
+@@ -78,9 +81,21 @@
+ #define MX6Q_CCM_CCR	0x0
+ #define MX6Q_ANATOP_CORE	0x140
+ 
++/* Kindle Oasis: GPIO1_22 high = 3.3 V I/O pads, low = 1.8 V */
++#define DUET_IO_3V3	(1 << 22)
++
+ 	.align 3
+ 	.arm
+ 
++	/* \off: PM_INFO_DUET_GPIO1_{P,V}_OFFSET, zero there = leave it alone */
++	.macro	duet_io_3v3, off
++	ldr	r7, [r0, #\off]
++	cmp	r7, #0x0
++	ldrne	r6, [r7]
++	orrne	r6, r6, #DUET_IO_3V3
++	strne	r6, [r7]
++	.endm
++
+ 	/* Check if the cpu is cortex-a7 */
+ 	.macro is_cortex_a7
+ 
+@@ -572,6 +587,13 @@ set_mmdc_io_lpm:
+ 	str	r6, [r11, #0x8]
+ set_mmdc_lpm_done:
+ 
++	/* as the stock kernel does once the DRAM is in self-refresh */
++	ldr	r7, [r0, #PM_INFO_DUET_GPIO1_V_OFFSET]
++	cmp	r7, #0x0
++	ldrne	r6, [r7]
++	bicne	r6, r6, #DUET_IO_3V3
++	strne	r6, [r7]
++
+ 	/*
+ 	 * mask all GPC interrupts before
+ 	 * enabling the RBC counters to
+@@ -673,6 +695,7 @@ ldo_bypass_restore:
+ 	orr	r10, r10, #0x1f
+ 	str	r10, [r11, #MX6Q_ANATOP_CORE]
+ ldo_check_done2:
++	duet_io_3v3 PM_INFO_DUET_GPIO1_V_OFFSET
+ 	mov	r5, #0x0
+ 	/* check whether it supports Mega/Fast off */
+ 	ldr	r6, [r0, #PM_INFO_MMDC_NUM_OFFSET]
+@@ -709,6 +732,7 @@ resume:
+ 	orr	r7, r7, #0x1f
+ 	str	r7, [r11, #MX6Q_ANATOP_CORE]
+ ldo_check_done3:
++	duet_io_3v3 PM_INFO_DUET_GPIO1_P_OFFSET
+ 	/* get physical resume address from pm_info. */
+ 	ldr	lr, [r0, #PM_INFO_RESUME_ADDR_OFFSET]
+ 	/* clear core0's entry and parameter */
+diff --git a/drivers/input/touchscreen/cyttsp4_core.c b/drivers/input/touchscreen/cyttsp4_core.c
+index c205cd347..e8b519878 100644
+--- a/drivers/input/touchscreen/cyttsp4_core.c
++++ b/drivers/input/touchscreen/cyttsp4_core.c
+@@ -18,6 +18,7 @@
+ #include <linux/input/mt.h>
+ #include <linux/interrupt.h>
+ #include <linux/pm_runtime.h>
++#include <linux/suspend.h>
+ #include <linux/sched.h>
+ #include <linux/slab.h>
+ 
+@@ -1903,13 +1904,56 @@ static int cyttsp4_core_resume(struct device *dev)
+  * suspended, so system sleep cannot rely on the runtime state: put it to deep
+  * sleep here (a no-op if it already is) and wake it only if someone uses it.
+  */
++#define DUET_SLEEP_RAILS_OFF	BIT(5)	/* arch/arm/mach-imx/pm-imx6.c */
++extern unsigned int duet_sleep;
++
++static int cyttsp4_core_system_suspend(struct device *dev)
++{
++	struct cyttsp4 *cd = dev_get_drvdata(dev);
++
++	if (pm_suspend_target_state != PM_SUSPEND_MEM ||
++	    !(duet_sleep & DUET_SLEEP_RAILS_OFF))
++		return cyttsp4_core_suspend(dev);
++
++	/*
++	 * The PMIC driver cuts the supplies later on, so as stock, hold it in
++	 * reset instead of sending the sleep command: that would fail, and stop
++	 * the suspend, if the controller were still starting up.
++	 */
++	flush_work(&cd->startup_work);
++	cyttsp4_stop_wd_timer(cd);
++	disable_irq(cd->irq);
++	mutex_lock(&cd->system_lock);
++	cd->md.is_suspended = true;
++	cd->sleep_state = SS_SLEEP_ON;
++	mutex_unlock(&cd->system_lock);
++	gpio_set_value(cd->cpdata->rst_gpio, 0);
++	cd->supply_cut = true;
++	return 0;
++}
++
+ static int cyttsp4_core_system_resume(struct device *dev)
+ {
++	struct cyttsp4 *cd = dev_get_drvdata(dev);
++
++	if (cd->supply_cut) {
++		cd->supply_cut = false;
++		enable_irq(cd->irq);
++		mutex_lock(&cd->system_lock);
++		if (pm_runtime_active(dev)) {
++			cd->md.is_suspended = false;
++			cd->sleep_state = SS_SLEEP_OFF;
++		}
++		/* resets it; goes back to sleep if sleep_state is still on */
++		cyttsp4_queue_startup_(cd);
++		mutex_unlock(&cd->system_lock);
++		return 0;
++	}
+ 	return pm_runtime_active(dev) ? cyttsp4_core_resume(dev) : 0;
+ }
+ 
+ EXPORT_GPL_DEV_PM_OPS(cyttsp4_pm_ops) = {
+-	SYSTEM_SLEEP_PM_OPS(cyttsp4_core_suspend, cyttsp4_core_system_resume)
++	SYSTEM_SLEEP_PM_OPS(cyttsp4_core_system_suspend, cyttsp4_core_system_resume)
+ 	RUNTIME_PM_OPS(cyttsp4_core_suspend, cyttsp4_core_resume, NULL)
+ };
+ 
+diff --git a/drivers/input/touchscreen/cyttsp4_core.h b/drivers/input/touchscreen/cyttsp4_core.h
+index 7db4be99f..500fc4d55 100644
+--- a/drivers/input/touchscreen/cyttsp4_core.h
++++ b/drivers/input/touchscreen/cyttsp4_core.h
+@@ -334,6 +334,7 @@ struct cyttsp4 {
+ 	int exclusive_waits;
+ 	atomic_t ignore_irq;
+ 	bool invalid_touch_app;
++	bool supply_cut;
+ 	struct cyttsp4_mt_data md;
+ 	struct cyttsp4_platform_data *pdata;
+ 	struct cyttsp4_core_platform_data *cpdata;
+diff --git a/drivers/mfd/max77696-duet-i2c.c b/drivers/mfd/max77696-duet-i2c.c
+index 276411cd9..e6dbaf2cd 100644
+--- a/drivers/mfd/max77696-duet-i2c.c
++++ b/drivers/mfd/max77696-duet-i2c.c
+@@ -266,10 +266,19 @@ static struct i2c_driver mrtc_driver = {
+ #define OVERRIDE_ON	(BIT(3) | BIT(5) | BIT(7))
+ #define SESSEND		BIT(4)
+ 
++/* Stock turns the ID-pin ADC off in suspend (max77696_uic_suspend). */
++#define UIC_INTMASK2		0x06
++#define UIC_SYSCTRL2		0x08
++#define UIC_ADC_BIT		BIT(0)	/* in both registers */
++#define DUET_SLEEP_RAILS_OFF	BIT(5)	/* arch/arm/mach-imx/pm-imx6.c */
++extern unsigned int duet_sleep;
++
+ extern void duet_max77696_leds_update(bool cable);
+ 
+ struct uic {
+ 	int led_wait;
++	unsigned int intmask2, sysctrl2;
++	bool adc_cut;
+ 	struct regmap *map, *anatop;
+ 	struct delayed_work work;
+ 	int vbus;
+@@ -331,11 +340,40 @@ static void uic_remove(struct i2c_client *client)
+ 	cancel_delayed_work_sync(&u->work);
+ }
+ 
++static int uic_suspend(struct device *dev)
++{
++	struct uic *u = i2c_get_clientdata(to_i2c_client(dev));
++
++	if (!(duet_sleep & DUET_SLEEP_RAILS_OFF) ||
++	    regmap_read(u->map, UIC_INTMASK2, &u->intmask2) ||
++	    regmap_read(u->map, UIC_SYSCTRL2, &u->sysctrl2))
++		return 0;
++	u->adc_cut = true;
++	regmap_write(u->map, UIC_INTMASK2, u->intmask2 & ~UIC_ADC_BIT);
++	regmap_write(u->map, UIC_SYSCTRL2, u->sysctrl2 & ~UIC_ADC_BIT);
++	return 0;
++}
++
++static int uic_resume(struct device *dev)
++{
++	struct uic *u = i2c_get_clientdata(to_i2c_client(dev));
++
++	if (!u->adc_cut)
++		return 0;
++	u->adc_cut = false;
++	if (regmap_write(u->map, UIC_INTMASK2, u->intmask2) ||
++	    regmap_write(u->map, UIC_SYSCTRL2, u->sysctrl2))
++		dev_err(dev, "ADC not restored\n");
++	return 0;
++}
++
++static DEFINE_SIMPLE_DEV_PM_OPS(uic_pm, uic_suspend, uic_resume);
++
+ static const struct of_device_id uic_of[] = { { .compatible = "maxim,max77696-uic" }, { } };
+ static const struct i2c_device_id uic_id[] = { { "max77696-uic", 0 }, { } };
+ 
+ static struct i2c_driver uic_driver = {
+-	.driver = { .name = "max77696-uic", .of_match_table = uic_of },
++	.driver = { .name = "max77696-uic", .of_match_table = uic_of, .pm = pm_sleep_ptr(&uic_pm) },
+ 	.probe = uic_probe,
+ 	.remove = uic_remove,
+ 	.id_table = uic_id,
+diff --git a/drivers/regulator/max77696-duet-regulator.c b/drivers/regulator/max77696-duet-regulator.c
+index edf6ca5c1..28463c871 100644
+--- a/drivers/regulator/max77696-duet-regulator.c
++++ b/drivers/regulator/max77696-duet-regulator.c
+@@ -15,10 +15,12 @@
+  * BUCK1 (VDDARM), which sits in FPS2 at power-up slot 3 with the longest slot
+  * time (TFPS 7); left so, deep sleep here never came back (the board reset).
+  * Lab126's max77696_buck_suspend() moves BUCK1 to slot 0 and TFPS 0 for the
+- * length of a suspend; do the same.
++ * length of a suspend; do the same. Its LDO driver also lowers LDO7 from 3.2 V
++ * to 1.8 V over a suspend.
+  *
+  * Licensed under the GPL-2.
+  */
++#include <linux/delay.h>
+ #include <linux/module.h>
+ #include <linux/of.h>
+ #include <linux/platform_device.h>
+@@ -27,14 +29,36 @@
+ #include <linux/regulator/of_regulator.h>
+ #include <linux/suspend.h>
+ 
++#define MAX77696_LDO7_CNFG1	0x4f
++#define MAX77696_LDO_TV_MASK	0x3f
++#define MAX77696_LDO7_TV_SUSPEND	0x14	/* 800 mV + 20 * 50 mV */
+ #define MAX77696_CNFG_FPS2	0x82
+ #define MAX77696_FPSBUCK1	0x8c
+ /* FPSBUCK: SRC bits 7:6 (2 = FPS2), PU slot bits 5:3, PD slot bits 2:0 */
+ #define MAX77696_FPSBUCK1_SUSPEND	((2 << 6) | (0 << 3) | 7)
+ 
++/*
++ * What the stock drivers switch off in suspend and this board keeps on: the
++ * USB PHY (LDO2, only without a cable), the panel logic (LSW1) and the touch
++ * controller (LSW2, LSW3). Behind bit 5 of pm_imx6.duet_sleep.
++ */
++#define DUET_SLEEP_RAILS_OFF	BIT(5)
++#define MAX77696_CHG_INT_OK	0x0a
++#define MAX77696_CHGINA_OK	BIT(6)
++extern unsigned int duet_sleep;
++
++static const struct {
++	u8 reg, mask, val;
++} max77696_sleep_rails[] = {
++	{ 0x45, 0xc0 }, { 0x5c, 0x01 }, { 0x5d, 0x01 }, { 0x5e, 0x01 },
++	{ 0x39, 0x30, 0x10 }, { 0x3a, 0x30, 0x10 },	/* BUCK1, 2: dynamic standby */
++};
++
+ struct max77696_regulator {
++	unsigned int rail[ARRAY_SIZE(max77696_sleep_rails)];
++	bool rail_cut[ARRAY_SIZE(max77696_sleep_rails)];
+ 	struct regmap *map;
+-	unsigned int fpsbuck1, cnfg_fps2;
++	unsigned int fpsbuck1, cnfg_fps2, ldo7;
+ 	bool fps_patched;
+ };
+ 
+@@ -159,6 +183,13 @@ static int max77696_regulator_suspend(struct device *dev)
+ 		goto err;
+ 	}
+ 	priv->fps_patched = true;
++	/* only costs power if it fails */
++	if (regmap_read(priv->map, MAX77696_LDO7_CNFG1, &priv->ldo7) ||
++	    regmap_update_bits(priv->map, MAX77696_LDO7_CNFG1,
++			       MAX77696_LDO_TV_MASK, MAX77696_LDO7_TV_SUSPEND)) {
++		dev_warn(dev, "LDO7 not lowered\n");
++		priv->ldo7 = 0;
++	}
+ 	return 0;
+ err:
+ 	dev_err(dev, "FPS setup for suspend: %d\n", ret);
+@@ -173,6 +204,11 @@ static int max77696_regulator_resume(struct device *dev)
+ 	if (!priv->fps_patched)
+ 		return 0;
+ 	priv->fps_patched = false;
++	if (priv->ldo7) {
++		if (regmap_write(priv->map, MAX77696_LDO7_CNFG1, priv->ldo7))
++			dev_err(dev, "LDO7 not restored\n");
++		usleep_range(1000, 2000);
++	}
+ 	ret = regmap_write(priv->map, MAX77696_FPSBUCK1, priv->fpsbuck1);
+ 	ret2 = regmap_write(priv->map, MAX77696_CNFG_FPS2, priv->cnfg_fps2);
+ 	if (ret || ret2)
+@@ -180,9 +216,58 @@ static int max77696_regulator_resume(struct device *dev)
+ 	return ret ? ret : ret2;
+ }
+ 
+-static DEFINE_SIMPLE_DEV_PM_OPS(max77696_regulator_pm,
+-				max77696_regulator_suspend,
+-				max77696_regulator_resume);
++/* Late, so that the panel and touch drivers are done with their supplies. */
++static int max77696_regulator_suspend_late(struct device *dev)
++{
++	struct max77696_regulator *priv = dev_get_drvdata(dev);
++	unsigned int ok;
++	int i;
++
++	if (pm_suspend_target_state != PM_SUSPEND_MEM ||
++	    !(duet_sleep & DUET_SLEEP_RAILS_OFF))
++		return 0;
++	if (regmap_read(priv->map, MAX77696_CHG_INT_OK, &ok))
++		ok = MAX77696_CHGINA_OK;
++	for (i = ok & MAX77696_CHGINA_OK ? 1 : 0; i < ARRAY_SIZE(max77696_sleep_rails); i++) {
++		if (regmap_read(priv->map, max77696_sleep_rails[i].reg, &priv->rail[i]))
++			continue;
++		/* set even if the write fails: it may have reached the chip */
++		priv->rail_cut[i] = true;
++		if (regmap_write(priv->map, max77696_sleep_rails[i].reg,
++				 (priv->rail[i] & ~max77696_sleep_rails[i].mask) |
++				 max77696_sleep_rails[i].val))
++			dev_warn(dev, "rail 0x%02x not cut\n", max77696_sleep_rails[i].reg);
++	}
++	return 0;
++}
++
++static int max77696_regulator_resume_early(struct device *dev)
++{
++	struct max77696_regulator *priv = dev_get_drvdata(dev);
++	bool cut = false;
++	int i, try;
++
++	for (i = 0; i < ARRAY_SIZE(max77696_sleep_rails); i++) {
++		if (!priv->rail_cut[i])
++			continue;
++		cut = true;
++		priv->rail_cut[i] = false;
++		for (try = 0; try < 3; try++)
++			if (!regmap_write(priv->map, max77696_sleep_rails[i].reg, priv->rail[i]))
++				break;
++		if (try == 3)
++			dev_err(dev, "rail 0x%02x not restored\n", max77696_sleep_rails[i].reg);
++	}
++	if (cut)
++		usleep_range(2000, 3000);
++	return 0;
++}
++
++static const struct dev_pm_ops max77696_regulator_pm = {
++	SYSTEM_SLEEP_PM_OPS(max77696_regulator_suspend, max77696_regulator_resume)
++	LATE_SYSTEM_SLEEP_PM_OPS(max77696_regulator_suspend_late,
++				 max77696_regulator_resume_early)
++};
+ 
+ static struct platform_driver max77696_regulator_driver = {
+ 	.driver = {
+-- 
+2.34.1
+
