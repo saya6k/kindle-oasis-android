@@ -2,8 +2,9 @@
 // Kindle Oasis (duet) Health 2.1 HAL:
 //  1. Suppresses false "Charging" / AC-online status when the battery cover
 //     ("soda") is attached without an external USB cable.
-//  2. Combines main cell and cover fuel gauge capacity so Android reports
-//     total remaining percentage across both batteries.
+//  2. Reports the main cell's level, which is what the reader runs on without
+//     its cover. The cover's level and the total of both go to
+//     vendor.kindle.battery.status for the quick panel and Settings.
 #define LOG_TAG "android.hardware.health@2.1-impl-duet"
 
 #include <cstdio>
@@ -64,7 +65,12 @@ class DuetHealth : public Health {
             }
         }
 
-        // Combine main cell (uAh) + cover fuel gauge (mAh) for total level.
+        // While the cover feeds the main cell, 0 % must not shut Android down.
+        if (docked == 1 && rawMainPct == 0 && readLong("/sys/class/power_supply/soda_fg/capacity") > 5) {
+            legacy.batteryLevel = 1;
+        }
+
+        // Combine main cell (uAh) + cover fuel gauge (mAh) for the total.
         const long coverNowMah = readLong("/sys/class/power_supply/soda_fg/charge_now");
         const long coverFullMah = readLong("/sys/class/power_supply/soda_fg/charge_full");
         const long coverLevel = readLong("/sys/class/power_supply/soda_fg/capacity");
@@ -113,9 +119,6 @@ class DuetHealth : public Health {
         long level = totalNow * 100 / totalFull;
         if (level < 0) level = 0;
         if (level > 100) level = 100;
-        legacy.batteryLevel = static_cast<int32_t>(level);
-        legacy.batteryChargeCounter = static_cast<int32_t>(totalNow * 1000);
-        legacy.batteryFullCharge = static_cast<int32_t>(totalFull * 1000);
         publishSummary(level);
     }
 

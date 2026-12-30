@@ -91,6 +91,35 @@ Panel::RowResult Panel::firstPassRow(const uint8_t* next, const uint8_t* target,
     for (int k = 0; k < 16; ++k) pattern[k] = threshold(x + k, y);
     bool changed = false, grey = false, pending = false;
     int i = 0;
+    if (policy_.du4) {
+#ifdef DUET_PANEL_NEON
+        const uint8x16_t third = vdupq_n_u8(85), zero = vdupq_n_u8(0), full = vdupq_n_u8(255);
+        uint8x16_t anyChanged = zero, anyGrey = zero, anyPending = zero;
+        for (; i + 16 <= count; i += 16) {
+            const uint8x16_t n = vld1q_u8(next + i), s = vld1q_u8(shown + i);
+            uint8x16_t near = vandq_u8(vcgtq_u8(n, vdupq_n_u8(42)), third);
+            near = vaddq_u8(near, vandq_u8(vcgtq_u8(n, vdupq_n_u8(127)), third));
+            near = vaddq_u8(near, vandq_u8(vcgtq_u8(n, vdupq_n_u8(212)), third));
+            const uint8x16_t value = vbslq_u8(vceqq_u8(n, vld1q_u8(target + i)), s, near);
+            const uint8x16_t differs = veorq_u8(value, s);
+            const uint8x16_t bothPlain = vandq_u8(vorrq_u8(vceqq_u8(s, zero), vceqq_u8(s, full)),
+                                                  vorrq_u8(vceqq_u8(value, zero), vceqq_u8(value, full)));
+            anyChanged = vorrq_u8(anyChanged, differs);
+            anyGrey = vorrq_u8(anyGrey, vbicq_u8(differs, bothPlain));
+            anyPending = vorrq_u8(anyPending, veorq_u8(value, n));
+            vst1q_u8(out + i, value);
+        }
+        changed = any(anyChanged); grey = any(anyGrey); pending = any(anyPending);
+#endif
+        for (; i < count; ++i) {
+            const uint8_t near = uint8_t(85 * ((next[i] > 42) + (next[i] > 127) + (next[i] > 212)));
+            const uint8_t value = next[i] == target[i] ? shown[i] : near;
+            if (value != shown[i]) { changed = true; grey |= !blackOrWhite(shown[i]) || !blackOrWhite(value); }
+            pending |= value != next[i];
+            out[i] = value;
+        }
+        return {changed, grey, pending};
+    }
 #ifdef DUET_PANEL_NEON
     const uint8x16_t limit = vld1q_u8(pattern), zero = vdupq_n_u8(0), full = vdupq_n_u8(255);
     uint8x16_t anyChanged = zero, anyGrey = zero, anyPending = zero;
@@ -244,10 +273,11 @@ void Panel::present(const Rect* damage, size_t count, uint8_t* fb, size_t fbStri
             if (row.pending) include(&pending_, area.left + a, y, area.left + b, y + 1);
         }
         if (isEmpty(box)) continue;
-        // Every changed pixel ends black or white; DU if one of them was grey.
+        // Every changed pixel ends black or white, or with DU4 at one of its levels; DU if one of
+        // them was grey.
         if (grey) {
             if (policy_.clean) touched_ = bounds(touched_, box);
-            updates->push_back({box, Waveform::Du, false});
+            updates->push_back({box, policy_.du4 ? Waveform::Du4 : Waveform::Du, false});
         } else {
             updates->push_back(plainUpdate(box));
         }

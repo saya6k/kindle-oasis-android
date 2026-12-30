@@ -39,13 +39,16 @@
 #include <vector>
 
 namespace duet {
-// Lab126 logical waveform selectors (include/linux/mxcfb.h).
-enum class Waveform : uint32_t { Du = 1, Gc16 = 2, A2 = 4, Gl16 = 5 };
+// Lab126 logical waveform selectors (include/linux/mxcfb.h), and two of our own
+// for slots it has no use for here: Reagl is GL16 that also cleans the white
+// around what changes; Du4 shows four levels in less than two thirds of GL16's time.
+enum class Waveform : uint32_t { Du = 1, Gc16 = 2, A2 = 4, Gl16 = 5, Reagl = 6, Du4 = 7 };
 struct PanelUpdate { Rect rect; Waveform waveform; bool full; };
 struct PanelPolicy {
     bool fast = true;        // movement gets a black/white first pass; false: every change at once, exactly
     bool a2 = true;          // A2 for a small change between black and white, else DU
     bool dither = true;      // first pass: ordered dither for the middle greys, else a plain threshold
+    bool du4 = false;        // first pass: the nearest of four levels with DU4 instead of black and white
     // A change arriving while the panel is idle is shown once and exactly if
     // its pixels span at least this share of the screen; a smaller one gets
     // the first pass. 0: every such change; above 100: none.
@@ -56,10 +59,9 @@ struct PanelPolicy {
     unsigned movePercent = 50;
     // An update whose pixels span at least this share of the screen is a page.
     unsigned pagePercent = 50;
-    // The 16-level waveform for a page: GC16 is sent to drive the whole
-    // area, GL16 only the pixels whose level changes. Anything smaller than
-    // a page is shown with GL16. (REAGL was a third choice until
-    // 2026-10-29; it needs the stock driver's proprietary module.)
+    // The 16-level waveform for a page: GC16 and REAGL are sent to drive the
+    // whole area, GL16 only the pixels whose level changes. Anything smaller
+    // than a page is shown with GL16.
     Waveform exact = Waveform::Gl16;
     // The second pass repaints with GC16 what a first pass moved away from grey.
     bool clean = false;

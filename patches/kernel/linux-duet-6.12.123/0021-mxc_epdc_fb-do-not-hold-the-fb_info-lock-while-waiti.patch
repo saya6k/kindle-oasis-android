@@ -1,0 +1,44 @@
+From bc42355b90e99beb10fb434cd184a38378fffce1 Mon Sep 17 00:00:00 2001
+From: saya6k <saya6k@users.noreply.github.com>
+Date: Wed, 30 Dec 2026 04:31:46 +0000
+Subject: [PATCH] mxc_epdc_fb: do not hold the fb_info lock while waiting for
+ an update
+
+do_fb_ioctl() takes lock_fb_info() around every driver ioctl. The
+composer waits for each update on a thread of its own, so that lock
+stayed held for the whole waveform and MXCFB_SEND_UPDATE of the next
+frame slept in do_fb_ioctl(). With GL16 that made the screen follow a
+dragged slider once every 0.65 to 0.75 s, and typing and scrolling alike.
+
+mxc_epdc_fb_wait_update_complete() takes queue_mutex itself and needs
+nothing of the fb_info, so drop the lock around it.
+
+Co-Authored-By: Claude Code <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01Y1zycYnSPwWiipUhh5ohQg
+---
+ drivers/video/fbdev/mxc/mxc_epdc_fb.c | 7 +++++++
+ 1 file changed, 7 insertions(+)
+
+diff --git a/drivers/video/fbdev/mxc/mxc_epdc_fb.c b/drivers/video/fbdev/mxc/mxc_epdc_fb.c
+index ac1186743..8611f3544 100644
+--- a/drivers/video/fbdev/mxc/mxc_epdc_fb.c
++++ b/drivers/video/fbdev/mxc/mxc_epdc_fb.c
+@@ -3361,8 +3361,15 @@ static int mxc_epdc_fb_ioctl(struct fb_info *info, unsigned int cmd,
+ 			struct mxcfb_update_marker_data upd_marker_data;
+ 			if (!copy_from_user(&upd_marker_data, argp,
+ 				sizeof(upd_marker_data))) {
++				/*
++				 * do_fb_ioctl() holds the fb_info lock. Kept over a
++				 * waveform (0.7 s for GL16), it would stall every
++				 * MXCFB_SEND_UPDATE and with it the next frame.
++				 */
++				unlock_fb_info(info);
+ 				ret = mxc_epdc_fb_wait_update_complete(
+ 					&upd_marker_data, info);
++				lock_fb_info(info);
+ 				if (copy_to_user(argp, &upd_marker_data,
+ 					sizeof(upd_marker_data)))
+ 					ret = -EFAULT;
+-- 
+2.34.1
+

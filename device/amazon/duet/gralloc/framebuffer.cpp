@@ -135,11 +135,13 @@ void readPolicy(Device* d) {
     policy.a2 = property_get_bool("debug.duet.epdc.a2", policy.a2);
     policy.dither = property_get_bool("debug.duet.epdc.dither", ditherMode != 3);
     if (mode >= 4) policy.directPercent = 101;
+    // The fast modes: every change at once with DU4, its other levels when the panel is idle.
+    policy.du4 = policy.fast && property_get_bool("debug.duet.epdc.du4", mode >= 4);
     const int32_t direct = property_get_int32("debug.duet.epdc.direct_percent", int32_t(policy.directPercent));
     policy.directPercent = direct < 0 ? 0 : direct > 101 ? 101 : unsigned(direct);
     const int32_t page = property_get_int32("debug.duet.epdc.page_percent", int32_t(policy.pagePercent));
     policy.pagePercent = page < 1 ? 1 : page > 100 ? 100 : unsigned(page);
-    const int32_t move = property_get_int32("debug.duet.epdc.move_percent", int32_t(policy.movePercent));
+    const int32_t move = property_get_int32("debug.duet.epdc.move_percent", int32_t(policy.du4 ? 0 : policy.movePercent));
     policy.movePercent = move < 0 ? 0 : move > 101 ? 101 : unsigned(move);
     policy.clean = property_get_bool("debug.duet.epdc.clean", policy.clean);
     const int32_t contrast = property_get_int32("debug.duet.epdc.contrast", int32_t(policy.contrast));
@@ -149,8 +151,10 @@ void readPolicy(Device* d) {
     const int32_t light = property_get_int32("sys.kindle.epd.light_filter", 0);
     policy.lightFilter = light < 0 ? 0 : light > 5 ? 5 : unsigned(light);
     char exact[PROPERTY_VALUE_MAX];
-    property_get("debug.duet.epdc.exact", exact, mode == 0 ? "gc16" : "gl16");
-    policy.exact = !strcmp(exact, "gc16") ? duet::Waveform::Gc16 : duet::Waveform::Gl16;
+    const bool reagl = property_get_bool("persist.kindle.epd.reagl", true);
+    property_get("debug.duet.epdc.exact", exact, mode == 0 ? "gc16" : reagl ? "reagl" : "gl16");
+    policy.exact = !strcmp(exact, "gc16") ? duet::Waveform::Gc16
+                 : !strcmp(exact, "reagl") ? duet::Waveform::Reagl : duet::Waveform::Gl16;
     const int32_t autoRefresh = property_get_int32("sys.kindle.epd.auto_refresh_count", 10);
     const int32_t every = property_get_int32("debug.duet.epdc.full_every", autoRefresh);
     policy.fullEvery = every > 0 ? unsigned(every) : 0;
@@ -162,7 +166,7 @@ size_t counter(duet::Waveform w) {
     switch (w) {
         case duet::Waveform::A2: return 0;
         case duet::Waveform::Du: return 1;
-        case duet::Waveform::Gl16: return 2;
+        case duet::Waveform::Gl16: case duet::Waveform::Reagl: case duet::Waveform::Du4: return 2;
         default: return 3;
     }
 }
@@ -447,7 +451,7 @@ bool chineseSystem() {
     if (property_get("persist.sys.locale", locale, "") <= 0) property_get("ro.product.locale", locale, "");
     return !strncmp(locale, "zh", 2);
 }
-// Battery level in percent, or -1.
+// The reader's own battery in percent, as the status bar has it (its cover's is separate), or -1.
 //
 // -1 is a deliberate "unknown", and the sleep line simply leaves the battery out
 // when it comes back. What was missing until 2026-10-21 was any way to tell
@@ -470,26 +474,6 @@ int batteryPercent() {
     if (readIntSysfs(path, &mainCap) != 0) {
         if (!complained) { complained = true; ALOGW("sleep line: cannot read %s", path); }
         return -1;
-    }
-    int docked = 0;
-    if ((readIntSysfs("/sys/devices/soc0/soda/soda_dock_sts", &docked) == 0 ||
-         readIntSysfs("/sys/devices/platform/soda/soda_dock_sts", &docked) == 0) &&
-        docked == 1) {
-        int mainFull = 0, coverNow = 0, coverFull = 0;
-        if (readIntSysfs("/sys/class/power_supply/max170xx_battery/charge_full", &mainFull) == 0 &&
-            readIntSysfs("/sys/class/power_supply/soda_fg/charge_now", &coverNow) == 0 &&
-            readIntSysfs("/sys/class/power_supply/soda_fg/charge_full", &coverFull) == 0 &&
-            mainFull > 0 && coverFull > 0) {
-            if (mainFull > 10000) mainFull /= 1000;
-            if (coverNow > 10000) coverNow /= 1000;
-            if (coverFull > 10000) coverFull /= 1000;
-            int mainNow = mainFull * mainCap / 100;
-            const int totalFull = mainFull + coverFull;
-            if (totalFull > 0) {
-                int combined = (mainNow + coverNow) * 100 / totalFull;
-                return combined < 0 ? 0 : combined > 100 ? 100 : combined;
-            }
-        }
     }
     return mainCap;
 }
