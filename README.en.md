@@ -6,7 +6,7 @@ An unofficial personal port that boots Android 11 (AOSP 11) on the Kindle Oasis 
 
 Korean: [README.md](README.md)
 
-Latest release: [v1.3.0](https://github.com/saya6k/kindle-oasis-android/releases/tag/v1.3.0) — booted and verified on device (latest release). Adds a clean-room REAGL implementation as the default in balanced mode and a 4-level greyscale waveform (DU4) in fast mode, keeps the waveform when EPDC updates overlap, stops holding the `fb_info` lock while waiting for an update, switches cover-to-body charging through PMIC GPIO1 with low-voltage feed, and reports the body battery level on its own (including on the sleep screen). When upgrading from v1.2.x, replace both `documents/Android11-Duet.sh` and `android11/vendor.img`. v1.2.2 brought the deep-sleep drain down to the stock level (about 2.1 mA measured on Android 17 vs 2.0 mA on KindleOS). v1.2.1 fixed the charge light staying on after an unplug when Android was started on the charger. v1.2.0 brought back improvements from the Android 17 port (sleeping touch controller, motion-only rotation sensor, ghosting cleanup, more free memory). v1.1.2 charges the main battery at the stock 133 mA. v1.1.1 fixed the fuel gauge misconfiguration, and v1.1.0 moved the kernel to Linux 6.12.123 (deep sleep, woken by the power key or the cover).
+Latest stable release: [v1.3.0](https://github.com/saya6k/kindle-oasis-android/releases/tag/v1.3.0) (pre-release: [v1.3.1](https://github.com/saya6k/kindle-oasis-android/releases/tag/v1.3.1) — fixes the cover 5 V boost staying on during sleep after the main cell is full and speeds up clean-room REAGL scanning ~2x on text pages, `Android11-Duet.sh` only; verified on Android 17 with the same kernel commits, not yet booted separately with Android 11). v1.3.0 was booted and verified on device. Adds a clean-room REAGL implementation as the default in balanced mode and a 4-level greyscale waveform (DU4) in fast mode, keeps the waveform when EPDC updates overlap, stops holding the `fb_info` lock while waiting for an update, switches cover-to-body charging through PMIC GPIO1 with low-voltage feed, and reports the body battery level on its own (including on the sleep screen). When upgrading from v1.2.x, replace both `documents/Android11-Duet.sh` and `android11/vendor.img`. v1.2.2 brought the deep-sleep drain down to the stock level (about 2.1 mA measured on Android 17 vs 2.0 mA on KindleOS). v1.2.1 fixed the charge light staying on after an unplug when Android was started on the charger. v1.2.0 brought back improvements from the Android 17 port (sleeping touch controller, motion-only rotation sensor, ghosting cleanup, more free memory). v1.1.2 charges the main battery at the stock 133 mA. v1.1.1 fixed the fuel gauge misconfiguration, and v1.1.0 moved the kernel to Linux 6.12.123 (deep sleep, woken by the power key or the cover).
 
 **On v1.1.0 or v1.1.1, move to v1.1.2 or later.** Those versions charge the main battery with a 466 mA setting, above the stock 133 mA, which is hard on the battery. For v1.1.2 only `documents/Android11-Duet.sh` needs replacing; v1.2.0 needs `system.img` and `vendor.img` too. Until then, charge in KindleOS.
 
@@ -67,11 +67,11 @@ The launcher helper reads firmware/NVRAM/HCD, panel waveform, eMMC/FAT layout, a
 
 ## Build
 
-Kernel: Linux 6.12.123 (NXP `linux-imx` `lf-6.12.49-2.2.0` + linux-stable v6.12.123, [saya6k/linux-imx `duet-6.12.123`](https://github.com/saya6k/linux-imx/tree/duet-6.12.123)). See [docs/BUILD.md](docs/BUILD.md) (Korean). v1.3.0 release hashes:
+Kernel: Linux 6.12.123 (NXP `linux-imx` `lf-6.12.49-2.2.0` + linux-stable v6.12.123, [saya6k/linux-imx `duet-6.12.123`](https://github.com/saya6k/linux-imx/tree/duet-6.12.123)). See [docs/BUILD.md](docs/BUILD.md) (Korean). v1.3.1 (pre-release) release hashes (`system.img`, `vendor.img`, and `data.img` unchanged from v1.3.0):
 
 | File | SHA-256 |
 |---|---|
-| `Android11-Duet.sh` | `56215352d88e1ca2813f027f7ccc11d5720268325aa8fc6a0da9df64d75ee2ed` |
+| `Android11-Duet.sh` | `8a504d7619adf513c91d8155c90fafd41d6ace87466b03941e0fa8b1ace17842` |
 | `system.img` | `bc702e13d280c553c8b72d3e69d4dc0eb902f57223c88d300d2afc0eccea34c5` |
 | `vendor.img` | `e9c0b779b4960090dae002a3e2504527a83c5db4b6bc01389deca876b6dd2fcf` |
 | `data.img` | `0a567be519ddbf85b5a8a159ce558a5aa063a0dd4816b02309888881b5e59864` |
