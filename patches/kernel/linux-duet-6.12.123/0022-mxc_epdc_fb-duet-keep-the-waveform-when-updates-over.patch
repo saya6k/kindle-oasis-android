@@ -1,0 +1,108 @@
+From 89aa3886d6082646ef436d6975ac0de73d4c3f1b Mon Sep 17 00:00:00 2001
+From: saya6k <saya6k@users.noreply.github.com>
+Date: Wed, 30 Dec 2026 12:02:08 +0000
+Subject: [PATCH] mxc_epdc_fb: duet: keep the waveform when updates overlap
+
+Since updates no longer wait for each other they can merge and collide.
+Both turned the waveform into AUTO, which picks GC16 and flashes. Merge
+to the waveform that shows more, as the stock driver does, and send a
+collided update again with its own.
+
+Co-Authored-By: Claude Code <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01Y1zycYnSPwWiipUhh5ohQg
+---
+ drivers/video/fbdev/mxc/mxc_epdc_fb.c | 50 ++++++++++++++++++++++-----
+ 1 file changed, 41 insertions(+), 9 deletions(-)
+
+diff --git a/drivers/video/fbdev/mxc/mxc_epdc_fb.c b/drivers/video/fbdev/mxc/mxc_epdc_fb.c
+index 8611f3544..a6375fcfc 100644
+--- a/drivers/video/fbdev/mxc/mxc_epdc_fb.c
++++ b/drivers/video/fbdev/mxc/mxc_epdc_fb.c
+@@ -77,6 +77,13 @@
+ 
+ int duet_max77696_display_temp(int *celsius);
+ static u8 duet_wf_mode_version;
++
++/* Slots of the Oasis waveform file, mode version 0x19 */
++#define DUET_WF_DU	1
++#define DUET_WF_GC16	2
++#define DUET_WF_GL16	3
++#define DUET_WF_A2	6
++#define DUET_WF_DU4	7
+ static u32 duet_buf_pix_fmt = EPDC_FORMAT_BUF_PIXEL_FORMAT_P4N;
+ static u32 duet_waveform_mc;
+ static unsigned int duet_epdc_bpp;
+@@ -2334,6 +2341,22 @@ static int epdc_process_update(struct update_data_list *upd_data_list,
+ 	return 0;
+ }
+ 
++/* As the stock driver: of two different waveforms, the one that shows more. */
++static u32 duet_merged_waveform(u32 a, u32 b)
++{
++	static const u8 order[] = {
++		DUET_WF_GC16, DUET_WF_GL16, DUET_WF_DU4, DUET_WF_DU,
++	};
++	int i;
++
++	if (duet_wf_mode_version == 0x19 &&
++	    a != WAVEFORM_MODE_AUTO && b != WAVEFORM_MODE_AUTO)
++		for (i = 0; i < ARRAY_SIZE(order); i++)
++			if (a == order[i] || b == order[i])
++				return order[i];
++	return WAVEFORM_MODE_AUTO;
++}
++
+ static int epdc_submit_merge(struct update_desc_list *upd_desc_list,
+ 				struct update_desc_list *update_to_merge,
+ 				struct mxc_epdc_fb_data *fb_data)
+@@ -2371,12 +2394,6 @@ static int epdc_submit_merge(struct update_desc_list *upd_desc_list,
+ 		use_flags = true;
+ 	}
+ 
+-	if (a->update_mode != b->update_mode)
+-		a->update_mode = UPDATE_MODE_FULL;
+-
+-	if (a->waveform_mode != b->waveform_mode)
+-		a->waveform_mode = WAVEFORM_MODE_AUTO;
+-
+ 	if (arect->left > (brect->left + brect->width) ||
+ 		brect->left > (arect->left + arect->width) ||
+ 		arect->top > (brect->top + brect->height) ||
+@@ -2407,6 +2424,13 @@ static int epdc_submit_merge(struct update_desc_list *upd_desc_list,
+ 			return MERGE_FAIL;
+ 	}
+ 
++	if (a->update_mode != b->update_mode)
++		a->update_mode = UPDATE_MODE_FULL;
++
++	if (a->waveform_mode != b->waveform_mode)
++		a->waveform_mode = duet_merged_waveform(a->waveform_mode,
++							b->waveform_mode);
++
+ 	*arect = combine;
+ 
+ 	/* Use flags of the later update */
+@@ -2457,9 +2481,17 @@ static void epdc_submit_work_func(struct work_struct *work)
+ 
+ 		dev_dbg(fb_data->dev, "A collision update is ready to go!\n");
+ 
+-		/* Force waveform mode to auto for resubmitted collisions */
+-		next_update->update_desc->upd_data.waveform_mode =
+-			WAVEFORM_MODE_AUTO;
++		/*
++		 * Force waveform mode to auto for resubmitted collisions. On
++		 * the Oasis that would flash a part of the screen with GC16;
++		 * there only A2 needs another, as what it collided with may
++		 * have left grey pixels behind.
++		 */
++		if (duet_wf_mode_version != 0x19)
++			next_update->update_desc->upd_data.waveform_mode =
++				WAVEFORM_MODE_AUTO;
++		else if (next_update->update_desc->upd_data.waveform_mode == DUET_WF_A2)
++			next_update->update_desc->upd_data.waveform_mode = DUET_WF_DU;
+ 
+ 		/*
+ 		 * We have a collision cleared, so select it for resubmission.
+-- 
+2.34.1
+

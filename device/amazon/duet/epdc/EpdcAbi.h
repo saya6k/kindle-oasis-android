@@ -37,7 +37,8 @@ constexpr int32_t TempUseAuto = 0x1000;
 // took logical selectors: these are the slots of the Oasis file (mode version
 // 0x19), as the driver's own map for that version has them.
 constexpr uint32_t waveformSlot(uint32_t logical) {
-    return logical == 1 ? 1 : logical == 2 ? 2 : logical == 4 ? 6 : logical == 5 ? 3 : 2;
+    return logical == 1 ? 1 : logical == 2 ? 2 : logical == 4 ? 6 : logical == 5 ? 3 : logical == 6 ? 4
+         : logical == 7 ? 7 : 2;
 }
 constexpr uint32_t WaveformGc16 = 2;
 struct EpdcAndroidInfo {
