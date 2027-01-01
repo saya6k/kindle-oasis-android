@@ -27,6 +27,7 @@ recovery.
 | `gen-menu-images.py` | generates the two 1072x1448 8-bit menu images (fonts are supplied locally) |
 | `make-waveform.py` | turns the stock panel waveform exports into the device-bound `waveform.duet.gz` envelope |
 | `build-tools.sh`, `build-selector.sh` | build tools and the selector rootfs/kernel/uImage in a prepared build tree |
+| `device-tools.sh` | on-device backup/write/verify/restore helpers (explicit device paths required) |
 | `tests/test_bootmenu.c` | host tests for choice parsing, touch hit testing, stale-touch handling and atomic choice writes |
 
 ## Local inputs that must not be committed
@@ -88,6 +89,14 @@ Before writing anything, read the design record's safety gates. In
 particular, verify the selector through the one-shot Stage A U-Boot
 environment before applying Stage C, and keep verified backups of `boot0`,
 `boot1` and the 14 MiB diag slot on and off the device.
+
+`device-tools.sh` runs on the Kindle as root and uses explicit block-device
+paths (`/dev/mmcblk0*` on stock KindleOS 3.0.35, `/dev/mmcblk1*` in the
+selector/Android initramfs). It backs up the four areas, writes and reads back
+the 1024-byte U-Boot environment at `boot1` `0x30000`, writes and reads back
+the uImage at user `0xE41000`, and restores the `boot1` or 14 MiB diag slot
+from a verified backup. Use fresh backup directories and read the commands in
+[../../docs/DUALBOOT.en.md](../../docs/DUALBOOT.en.md) before running them.
 
 ## Testing
 

@@ -66,6 +66,48 @@ English: [DUALBOOT.en.md](DUALBOOT.en.md)
 
 실기 최종 상태는 diag 슬롯의 선택기 readback 일치, `boot1` Stage C 환경, `boot0` 원본 해시 유지, IDME 임시 영역 0, `boot-last=android17`, Android 17 부팅과 SSH 접속 가능이었습니다. 초기 검증은 개발 기기의 로컬 preinit/디버그 rootfs와 로컬 Android 17 이미지로 수행했고, 공개 소스에서는 경로를 공개 레이아웃에 맞게 조정했습니다.
 
+공개 저장소의 `boot/selector/` 소스와 로컬 전용 입력으로 다시 빌드한 이미지로도 같은 절차를 실기에서 재현했습니다. `device-tools.sh`로 백업·diag 슬롯 기록·readback 검증·Stage A 일회성 부팅·KindleOS 복귀·Stage C 최종 부팅을 수행했고, `boot-last=kindleos` 경로로 KindleOS 선택과 재진입도 확인했습니다. 각 단계에서 `boot0` 원본 해시 유지, IDME 임시 영역 0, `boot1` 환경 해시 일치, Android 17 부팅과 Wi-Fi SSH 접속을 확인했습니다.
+
+## 공개 소스로 듀얼부트 재현하기
+
+아래 순서는 공개 저장소의 `boot/selector/device-tools.sh`와 빌드 산출물(`selector-uImage.bin`, `env-A.bin`, `env-C.bin`, `boot0.bin` 백업)을 사용합니다. 기기 노드는 커널에 따라 다르므로 반드시 확인합니다: 순정 KindleOS 3.0.35는 `/dev/mmcblk0`, `/dev/mmcblk0boot0`, `/dev/mmcblk0boot1`; selector/Android 6.12는 `/dev/mmcblk1`, `/dev/mmcblk1boot0`, `/dev/mmcblk1boot1`입니다. 모든 명령은 root 및 충전기 연결 상태에서 실행합니다.
+
+1. **백업 (순정 KindleOS):**
+   ```sh
+   sh device-tools.sh backup --user-dev /dev/mmcblk0 \
+     --boot0-dev /dev/mmcblk0boot0 --boot1-dev /dev/mmcblk0boot1 \
+     --outdir /mnt/us/duet-boot-backup
+   ```
+   새 디렉터리를 사용하고, `MANIFEST.sha256`을 확인한 뒤 백업을 기기 외부에도 보관합니다. 기존 백업이 있으면 스크립트는 덮어쓰지 않고 중단합니다.
+2. **선택기 uImage를 diag 슬롯에 기록:**
+   ```sh
+   sh device-tools.sh write-selector --user-dev /dev/mmcblk0 \
+     selector-uImage.bin --expected-sha256 <selector-uImage-sha256>
+   ```
+   기록 직후 정확한 길이로 readback SHA를 검증합니다.
+3. **Stage A (일회성 검증):**
+   ```sh
+   sh device-tools.sh write-env --boot1-dev /dev/mmcblk0boot1 \
+     env-A.bin --expected-sha256 <env-A-sha256>
+   /usr/sbin/idme -d --bootmode diags
+   sync
+   reboot
+   ```
+   선택기가 한 번 부팅해 Android 17로 이어지는지 확인합니다. Android에서 재부팅하면 Stage A의 `bootcmd`가 순정 KindleOS로 돌아갑니다. 돌아온 뒤 `verify-selector`/`verify-env`로 슬롯과 환경을 다시 확인합니다.
+4. **Stage C (최종):**
+   ```sh
+   sh device-tools.sh write-env --boot1-dev /dev/mmcblk0boot1 \
+     env-C.bin --expected-sha256 <env-C-sha256>
+   reboot
+   ```
+   선택기가 기본 경로로 뜨고 Android 17이 자동 부팅되는지, `boot-last=android17`, IDME 임시 영역 0, `boot0` 원래 해시인지 확인합니다. KindleOS 선택은 `boot-last`를 `kindleos`로 두고 재부팅해 `bootcmd_diags` 경로를 검증합니다.
+5. **복구:**
+   ```sh
+   sh device-tools.sh restore-boot1 --boot1-dev /dev/mmcblk0boot1 boot1.bin
+   sh device-tools.sh restore-diag --user-dev /dev/mmcblk0 diag-slot.bin
+   ```
+   각 스크립트는 백업 크기와 SHA-256을 먼저 확인하고 기록 후 readback을 검증합니다. `boot0`는 자동 복구하지 않으며, 필요한 경우에만 문서의 복구 절차와 원본 백업으로 별도 복원합니다.
+
 ## 복구와 남은 위험
 
 | 실패 | 동작/복구 |

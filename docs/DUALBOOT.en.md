@@ -111,6 +111,67 @@ area, `boot-last=android17`, and Android 17 booted with SSH reachable. The
 initial verification used the developer's local preinit/debug rootfs and local
 Android 17 images; the public source adapts the paths to the public layout.
 
+The same procedure was reproduced on the device with an image rebuilt from the
+public `boot/selector/` sources and local private inputs. `device-tools.sh`
+performed backup, diag-slot write and readback verification, the one-shot
+Stage A boot, the return to KindleOS, and the final Stage C boot; selecting
+KindleOS through `boot-last=kindleos` was also verified. Each step confirmed
+the original `boot0` hash, zero IDME temp area, matching `boot1` environment
+hash, Android 17 boot and Wi-Fi SSH connectivity.
+
+## Reproducing the dual boot from the public tree
+
+These steps use the public `boot/selector/device-tools.sh` and the build
+outputs (`selector-uImage.bin`, `env-A.bin`, `env-C.bin`, plus the `boot0.bin`
+backup). Verify the device nodes for your running kernel: stock KindleOS
+3.0.35 uses `/dev/mmcblk0`, `/dev/mmcblk0boot0`, `/dev/mmcblk0boot1`; the
+selector/Android 6.12 initramfs uses `/dev/mmcblk1`, `/dev/mmcblk1boot0`,
+`/dev/mmcblk1boot1`. Run as root with the charger connected.
+
+1. **Back up in stock KindleOS:**
+   ```sh
+   sh device-tools.sh backup --user-dev /dev/mmcblk0 \
+     --boot0-dev /dev/mmcblk0boot0 --boot1-dev /dev/mmcblk0boot1 \
+     --outdir /mnt/us/duet-boot-backup
+   ```
+   Use a fresh directory, verify `MANIFEST.sha256`, and keep a copy off the
+   device. The script refuses to overwrite existing backup files.
+2. **Write the selector uImage to the diag slot:**
+   ```sh
+   sh device-tools.sh write-selector --user-dev /dev/mmcblk0 \
+     selector-uImage.bin --expected-sha256 <selector-uImage-sha256>
+   ```
+   It reads back the exact image length and checks the SHA-256.
+3. **Stage A (one-shot validation):**
+   ```sh
+   sh device-tools.sh write-env --boot1-dev /dev/mmcblk0boot1 \
+     env-A.bin --expected-sha256 <env-A-sha256>
+   /usr/sbin/idme -d --bootmode diags
+   sync
+   reboot
+   ```
+   Confirm that the selector boots once into Android 17. Rebooting from
+   Android returns to stock KindleOS because Stage A keeps the normal
+   `bootcmd` on stock. Re-run `verify-selector`/`verify-env` after returning.
+4. **Stage C (final):**
+   ```sh
+   sh device-tools.sh write-env --boot1-dev /dev/mmcblk0boot1 \
+     env-C.bin --expected-sha256 <env-C-sha256>
+   reboot
+   ```
+   Confirm the selector is the default path and Android 17 boots
+   automatically, `boot-last=android17`, the IDME temp area is zero, and the
+   original `boot0` hash is unchanged. To validate the KindleOS selection
+   path, set `boot-last` to `kindleos` and reboot through `bootcmd_diags`.
+5. **Restore:**
+   ```sh
+   sh device-tools.sh restore-boot1 --boot1-dev /dev/mmcblk0boot1 boot1.bin
+   sh device-tools.sh restore-diag --user-dev /dev/mmcblk0 diag-slot.bin
+   ```
+   Each restore verifies the backup size and SHA-256 before writing and reads
+   back the result. `boot0` is not restored automatically; only restore it
+   from its original backup with the documented recovery procedure if needed.
+
 ## Recovery and remaining risk
 
 | Failure | Behaviour or recovery |
