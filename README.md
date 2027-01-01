@@ -6,6 +6,8 @@ Kindle Oasis 1(8세대, 2016, 코드네임 `duet`, 펌웨어 5.16.2.1.1)에서 A
 
 English: [README.en.md](README.en.md)
 
+Android 17 공개 빌드: [`android-17` 브랜치](https://github.com/saya6k/kindle-oasis-android/tree/android-17) / [v17.0.0 릴리스](https://github.com/saya6k/kindle-oasis-android/releases/tag/v17.0.0). Android 11(`android11/`, `Android11-Duet.sh`)과 나란히 설치할 수 있습니다.
+
 최신 릴리스: [v1.4.0](https://github.com/saya6k/kindle-oasis-android/releases/tag/v1.4.0) — Linux 6.12 커널의 imx6sl **busfreq를 기본으로 켜서** 화면이 멈춘 읽기 구간에 DDR·AHB·periph 클럭을 24 MHz로 낮춥니다(CPUFreq 전환·WiFi 런타임 PM·PxP DMA와 조율하고 전환 로그 정리). 화면은 중간 회색이 20% 이상인 만화/삽화 페이지를 자동으로 GC16으로 승격하고, 실제로 바뀐 128px 타일만 잔상 부채로 세어(회색 타일 2배) 불필요한 전체 갱신을 줄였습니다. swsusp 최대 절전용 드라이버 freeze/poweroff/restore 콜백도 커널에 포함합니다. v1.3.x에서 올리는 경우 `documents/Android11-Duet.sh`와 `android11/vendor.img`를 함께 바꾸세요(`system.img`·`data.img`는 v1.3.0과 같음). v1.3.1은 잠자기 중 커버 5 V 승압 해제와 REAGL 스캔 속도 개선, v1.3.0은 자체 구현 REAGL·DU4·겹침 파형 보존·커버→본체 충전 제어·본체 기준 배터리 표시, v1.2.2는 대기 소모를 순정 수준(약 2.1 mA)으로 줄인 릴리스입니다.
 
 **v1.1.0·v1.1.1 사용자는 v1.1.2 이상으로 올리세요.** 두 버전은 본체 배터리를 순정(133 mA)보다 센 466 mA 설정으로 충전해 배터리 수명에 좋지 않습니다. v1.1.2는 `documents/Android11-Duet.sh`만 바꾸면 되고, v1.2.0은 `system.img`와 `vendor.img`도 함께 바꿔야 합니다. 그 전까지는 KindleOS에서 충전하세요.
