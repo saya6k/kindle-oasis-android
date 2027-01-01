@@ -39,7 +39,7 @@ e2fsck -fn data.img
 ## 2. 커널과 런처 (`Android11-Duet.sh`)
 
 - 커널: Linux 6.12.123, 설정 `config/linux-6.12.123-duet.config`
-  - 소스: [saya6k/linux-imx `duet-6.12.123`](https://github.com/saya6k/linux-imx/tree/duet-6.12.123). NXP `linux-imx` `lf-6.12.49-2.2.0` 위에 linux-stable v6.12.123을 합치고 duet 커밋을 올린 트리입니다.
+  - 소스: [saya6k/linux-imx `duet-6.12.123`](https://github.com/saya6k/linux-imx/tree/9cf6ca011703c616a38a9295a1d8c06bda706f56). NXP `linux-imx` `lf-6.12.49-2.2.0` 위에 linux-stable v6.12.123을 합치고 duet 커밋을 올린 트리입니다.
   - duet 변경만 보려면 `patches/kernel/linux-duet-6.12.123/`(`git format-patch` 시리즈, 적용 순서는 그 폴더의 README)를 보세요.
   - 빌드: `make O=../out-6.12 ARCH=arm CROSS_COMPILE=arm-linux-gnueabi- olddefconfig zImage dtbs` (설정 파일을 `../out-6.12/.config`로 복사한 뒤). 런처에는 8 MiB 미만의 zImage만 들어가므로 쓰지 않는 드라이버를 모두 뺀 설정입니다.
   - v1.0.1 릴리스의 Linux 4.9.337 패치·설정은 v1.0.1 태그에 남아 있습니다.
@@ -74,11 +74,11 @@ python3 scripts/local-a11/byod-splash/apply_aosp_splash_patch.py \
 - 오버레이 렌더링에는 AOSP의 Apache-2.0 Roboto 글꼴을 사용했으며 글꼴 파일 자체는 저장소에 넣지 않았습니다(`make_aosp_overlay.py` 참고).
 - 생성한 `boot-splash.raw`, `boot-dots.raw`는 `android11/` 폴더에 두면 공개 런처가 실행 시 읽어 기본값을 덮어씁니다.
 
-## 4. 공개 릴리스 체크섬 (v1.3.1)
+## 4. 공개 릴리스 체크섬 (v1.4.0)
 
 | 파일 | SHA-256 |
 |---|---|
-| `Android11-Duet.sh` | `8a504d7619adf513c91d8155c90fafd41d6ace87466b03941e0fa8b1ace17842` |
+| `Android11-Duet.sh` | `7bd9148a41c090e694ab9cb1d58c2de7863dc781e7b11be276d1723d31424ce9` |
 | `system.img` | `bc702e13d280c553c8b72d3e69d4dc0eb902f57223c88d300d2afc0eccea34c5` |
-| `vendor.img` | `e9c0b779b4960090dae002a3e2504527a83c5db4b6bc01389deca876b6dd2fcf` |
+| `vendor.img` | `f8b1f6801163951bd01628f286bfbe1d46f550ef4ea8dff2090151c62fc77c7c` |
 | `data.img` | `0a567be519ddbf85b5a8a159ce558a5aa063a0dd4816b02309888881b5e59864` |

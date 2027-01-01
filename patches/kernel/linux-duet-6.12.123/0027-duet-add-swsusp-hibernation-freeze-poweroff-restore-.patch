@@ -1,0 +1,247 @@
+From 547827ec4b40ca84f61bcb8d29415c475118cf57 Mon Sep 17 00:00:00 2001
+From: saya6k <saya6k@users.noreply.github.com>
+Date: Thu, 31 Dec 2026 13:40:26 +0000
+Subject: [PATCH 27/33] duet: add swsusp hibernation freeze/poweroff/restore
+ callbacks to duet drivers
+
+---
+ drivers/mfd/max77696-duet-cells.c     | 75 ++++++++++++++++++++++++---
+ drivers/power/supply/soda-duet.c      | 47 ++++++++++++++++-
+ drivers/regulator/max77696-epd-duet.c | 18 +++++++
+ 3 files changed, 133 insertions(+), 7 deletions(-)
+
+diff --git a/drivers/mfd/max77696-duet-cells.c b/drivers/mfd/max77696-duet-cells.c
+index a25885d5e..0743b9a09 100644
+--- a/drivers/mfd/max77696-duet-cells.c
++++ b/drivers/mfd/max77696-duet-cells.c
+@@ -79,6 +79,7 @@ static int onkey_probe(struct platform_device *pdev)
+ 		return -ENOMEM;
+ 	k->input->name = "max77696-onkey";
+ 	k->input->phys = "max77696-onkey/input0";
++	platform_set_drvdata(pdev, k);
+ 	input_set_capability(k->input, EV_KEY, KEY_POWER);
+ 	ret = input_register_device(k->input);
+ 	if (ret)
+@@ -97,8 +98,24 @@ static int onkey_probe(struct platform_device *pdev)
+ 	return 0;
+ }
+ 
++static int onkey_restore(struct device *dev)
++{
++	struct onkey *k = dev_get_drvdata(dev);
++	unsigned int dummy;
++
++	regmap_read(k->map, GLBLINT, &dummy);
++	return regmap_write(k->map, GLBLINTM, (u8)~(EN0_R | EN0_F | GLBL_IRQ));
++}
++
++static const struct dev_pm_ops onkey_pm_ops = {
++	.restore = pm_sleep_ptr(onkey_restore),
++};
++
+ static struct platform_driver onkey_driver = {
+-	.driver = { .name = "max77696-onkey" },
++	.driver = {
++		.name = "max77696-onkey",
++		.pm = pm_sleep_ptr(&onkey_pm_ops),
++	},
+ 	.probe = onkey_probe,
+ };
+ 
+@@ -248,6 +265,7 @@ static int charger_probe(struct platform_device *pdev)
+ 	psy = devm_power_supply_register(&pdev->dev, &charger_desc, &cfg);
+ 	if (IS_ERR(psy))
+ 		return PTR_ERR(psy);
++	platform_set_drvdata(pdev, psy);
+ 	irq = platform_get_irq(pdev, 0);
+ 	if (irq < 0)
+ 		return 0;	/* the LEDs then follow the once-a-second cable check */
+@@ -265,8 +283,32 @@ static int charger_probe(struct platform_device *pdev)
+ 	return 0;
+ }
+ 
++static int charger_restore(struct device *dev)
++{
++	struct power_supply *psy = dev_get_drvdata(dev);
++	unsigned int ints, ok;
++
++	duet_max77696_ensure_charging();
++	if (g_duet_chg_map) {
++		regmap_read(g_duet_chg_map, CHG_INT, &ints);
++		if (!regmap_read(g_duet_chg_map, CHG_INT_OK, &ok))
++			duet_max77696_leds_update((ok & CHGINA_OK) &&
++				!(duet_soda_is_docked() && !duet_soda_usb_connected()));
++	}
++	if (psy)
++		power_supply_changed(psy);
++	return 0;
++}
++
++static const struct dev_pm_ops charger_pm_ops = {
++	.restore = pm_sleep_ptr(charger_restore),
++};
++
+ static struct platform_driver charger_driver = {
+-	.driver = { .name = "max77696-charger" },
++	.driver = {
++		.name = "max77696-charger",
++		.pm = pm_sleep_ptr(&charger_pm_ops),
++	},
+ 	.probe = charger_probe,
+ };
+ 
+@@ -429,9 +471,10 @@ static DEFINE_MUTEX(duet_leds_lock);
+ /*
+  * As stock: amber while charging, green when full, dark without a cable.
+  */
++static int duet_leds_last = 2;
++
+ void duet_max77696_leds_update(bool cable)
+ {
+-	static int last = 2;
+ 	unsigned int dtls;
+ 	int n, lit = 2;	/* none */
+ 
+@@ -444,9 +487,9 @@ void duet_max77696_leds_update(bool cable)
+ 		if ((dtls & 0xf) <= 4)
+ 			lit = (dtls & 0xf) == 4 ? 0 : 1;
+ 	}
+-	if (lit == last)
++	if (lit == duet_leds_last)
+ 		return;
+-	last = lit;
++	duet_leds_last = lit;
+ 	for (n = 0; n < 2; n++)
+ 		led_set_brightness(&duet_leds[n]->cdev, n == lit ? 0x1f : 0);
+ }
+@@ -481,8 +524,28 @@ static int statled_probe(struct platform_device *pdev)
+ 	return 0;
+ }
+ 
++static int statled_restore(struct device *dev)
++{
++	int n;
++
++	guard(mutex)(&duet_leds_lock);
++	duet_leds_last = -1;
++	for (n = 0; n < 2; n++) {
++		if (duet_leds[n])
++			led_set_brightness(&duet_leds[n]->cdev, 0);
++	}
++	return 0;
++}
++
++static const struct dev_pm_ops statled_pm_ops = {
++	.restore = pm_sleep_ptr(statled_restore),
++};
++
+ static struct platform_driver statled_driver = {
+-	.driver = { .name = "max77696-leds" },
++	.driver = {
++		.name = "max77696-leds",
++		.pm = pm_sleep_ptr(&statled_pm_ops),
++	},
+ 	.probe = statled_probe,
+ };
+ 
+diff --git a/drivers/power/supply/soda-duet.c b/drivers/power/supply/soda-duet.c
+index c0f33974a..66d81b623 100644
+--- a/drivers/power/supply/soda-duet.c
++++ b/drivers/power/supply/soda-duet.c
+@@ -775,7 +775,52 @@ static int duet_soda_suspend(struct device *dev)
+ 	mutex_unlock(&s->lock);
+ 	return 0;
+ }
+-static DEFINE_SIMPLE_DEV_PM_OPS(duet_soda_pm_ops, duet_soda_suspend, NULL);
++static int duet_soda_freeze(struct device *dev)
++{
++	struct duet_soda *s = dev_get_drvdata(dev);
++
++	cancel_delayed_work_sync(&s->poll_work);
++	cancel_delayed_work_sync(&s->vbus_work);
++	return 0;
++}
++
++static int duet_soda_poweroff(struct device *dev)
++{
++	struct duet_soda *s = dev_get_drvdata(dev);
++
++	cancel_delayed_work_sync(&s->poll_work);
++	cancel_delayed_work_sync(&s->vbus_work);
++	mutex_lock(&s->lock);
++	soda_set_boost(s, false);
++	soda_set_vbus(s, false);
++	mutex_unlock(&s->lock);
++	return 0;
++}
++
++static int duet_soda_restore(struct device *dev)
++{
++	struct duet_soda *s = dev_get_drvdata(dev);
++
++	mutex_lock(&s->lock);
++	/* Hardware state may have been reset by KindleOS or poweroff. */
++	s->boost_on = -1;
++	s->vbus_on = false;
++	soda_config_sda_pad(s, false);
++	s->sda_data_mode = false;
++	atomic_set(&g_soda_usb_conn, soda_usb_pin_low(s) ? 1 : 0);
++	atomic_set(&g_soda_docked, soda_dock_pin_low(s) ? 1 : 0);
++	mutex_unlock(&s->lock);
++	schedule_delayed_work(&s->poll_work, msecs_to_jiffies(250));
++	return 0;
++}
++
++static const struct dev_pm_ops duet_soda_pm_ops = {
++	.suspend = pm_sleep_ptr(duet_soda_suspend),
++	.freeze = pm_sleep_ptr(duet_soda_freeze),
++	.thaw = pm_sleep_ptr(duet_soda_restore),
++	.poweroff = pm_sleep_ptr(duet_soda_poweroff),
++	.restore = pm_sleep_ptr(duet_soda_restore),
++};
+ 
+ static struct platform_driver duet_soda_driver = {
+ 	.driver = {
+diff --git a/drivers/regulator/max77696-epd-duet.c b/drivers/regulator/max77696-epd-duet.c
+index 390270f2f..e7eeed304 100644
+--- a/drivers/regulator/max77696-epd-duet.c
++++ b/drivers/regulator/max77696-epd-duet.c
+@@ -150,6 +150,7 @@ static int duet_epd_probe(struct platform_device *pdev)
+ 	regmap_read(epd->map, EPDCNFG, &cnfg);
+ 	config.dev = dev;
+ 	config.driver_data = epd;
++	platform_set_drvdata(pdev, epd);
+ 	config.regmap = epd->map;
+ 	for (i = 0; i < ARRAY_SIZE(duet_epd_desc); i++) {
+ 		struct regulator_dev *rdev =
+@@ -170,10 +171,27 @@ static const struct of_device_id duet_epd_of_match[] = {
+ };
+ MODULE_DEVICE_TABLE(of, duet_epd_of_match);
+ 
++#ifdef CONFIG_PM_SLEEP
++static int duet_epd_restore(struct device *dev)
++{
++	struct duet_epd *epd = dev_get_drvdata(dev);
++
++	/* KindleOS/handoff leaves DISP_GATED (LSW1) off; re-enable panel logic supply. */
++	return regmap_update_bits(epd->map, LSW1_CNTRL, LSW_OUTLS, LSW_OUTLS);
++}
++
++static const struct dev_pm_ops duet_epd_pm_ops = {
++	.restore = duet_epd_restore,
++};
++#endif
++
+ static struct platform_driver duet_epd_driver = {
+ 	.driver = {
+ 		.name = "duet-max77696-epd",
+ 		.of_match_table = duet_epd_of_match,
++#ifdef CONFIG_PM_SLEEP
++		.pm = &duet_epd_pm_ops,
++#endif
+ 	},
+ 	.probe = duet_epd_probe,
+ };
+-- 
+2.34.1
+

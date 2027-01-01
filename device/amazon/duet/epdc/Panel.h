@@ -93,6 +93,9 @@ struct PanelPolicy {
     unsigned contrast = 12;
     unsigned darkEnhance = 0;  // 0..5: darken midtones/text
     unsigned lightFilter = 0;  // 0..5: whiten near-white background
+    // On a page update, promote GL16/REAGL to GC16 if at least this share of
+    // the updated box is mid-grey (manga/illustrations). 0 disables.
+    unsigned greyGc16Percent = 20;
 };
 class Panel {
 public:
@@ -202,6 +205,8 @@ private:
     static const int kTile = 128;
     int tilesX_ = 0, tilesY_ = 0;
     std::vector<uint8_t> debt_;
+    // Per-tile flags populated during a pass: changed tiles accrue debt, grey tiles faster.
+    std::vector<uint8_t> tileChanged_, tileGrey_;
     // pending_: pixels not at their level. touched_: pixels a first pass took
     // from grey to black or white, at their level as far as the driver knows.
     Rect pending_{0, 0, 0, 0}, touched_{0, 0, 0, 0};
@@ -213,8 +218,8 @@ private:
     bool isPage(const Rect& box) const;
     bool changeSpans(const Rect& area, unsigned percent);
     PanelUpdate plainUpdate(const Rect& box) const;
-    PanelUpdate exactUpdate(const Rect& box) const;
-    PanelUpdate charge(PanelUpdate update);
+    PanelUpdate exactUpdate(const Rect& box, size_t midGreyPixels = 0) const;
+    PanelUpdate charge(PanelUpdate update, bool useTileMask = false);
     // canvas_: luma from the composer. target_: the picture in panel levels.
     // shown_: what has been written to the framebuffer, i.e. what the panel
     // shows once its queued updates have finished.

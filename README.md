@@ -6,7 +6,7 @@ Kindle Oasis 1(8세대, 2016, 코드네임 `duet`, 펌웨어 5.16.2.1.1)에서 A
 
 English: [README.en.md](README.en.md)
 
-최신 릴리스: [v1.3.1](https://github.com/saya6k/kindle-oasis-android/releases/tag/v1.3.1) — 실기기 검증된 v1.3.0 기반의 런처(`Android11-Duet.sh`) 단독 업데이트입니다. 잠자기 중 본체 만충 뒤 커버 5 V 승압이 꺼지지 않던 문제를 고쳤고(~8시간 대기 실측에서 만충 후 승압 자동 OFF, 소모 약 1.9 mA 확인), REAGL 스캔 속도를 글자 페이지 기준 약 1.9배 높였습니다(같은 커널 커밋으로 Android 17에서 `t_wb` 48/48·8시간 대기 검증 완료). v1.3.0은 실기기 부팅과 겹침 시험을 마친 정식 릴리스입니다. 자체 구현 REAGL을 균형(기본) 모드에 넣고, 빠른 모드에 4단계 회색 파형(DU4)을 추가했습니다. 화면 갱신이 겹칠 때 파형이 날아가던 문제와 `fb_info` 잠금 멈칫거림을 고쳤고, 커버→본체 충전 제어(PMIC GPIO1)와 저전압 공급, 본체 기준 배터리 잔량 표시(잠자기 화면 포함)를 바로잡았습니다. v1.2.x에서 올리는 경우 `documents/Android11-Duet.sh`와 `android11/vendor.img`를 함께 바꾸세요. v1.2.2에서는 잠자는 동안의 배터리 소모를 순정 수준으로 줄였고(Android 17 실측 약 2.1 mA, 순정 2.0 mA), v1.2.1에서는 충전기를 뽑은 뒤에도 표시등이 남던 문제를 고쳤습니다. v1.2.0에서는 터치 칩 재우기, 움직일 때만 읽는 회전 센서, 잔상 정리, 메모리 확보를 가져왔습니다. v1.1.2에서 본체 배터리 충전 전류를 순정과 같은 133 mA로 낮췄습니다. v1.1.1에서는 Android가 연료계 설정을 망가뜨리던 문제를 고쳤고, v1.1.0에서 커널을 Linux 6.12.123으로 옮겼습니다(deep 잠자기, 전원 버튼·커버 깨우기).
+최신 릴리스: [v1.4.0](https://github.com/saya6k/kindle-oasis-android/releases/tag/v1.4.0) — Linux 6.12 커널의 imx6sl **busfreq를 기본으로 켜서** 화면이 멈춘 읽기 구간에 DDR·AHB·periph 클럭을 24 MHz로 낮춥니다(CPUFreq 전환·WiFi 런타임 PM·PxP DMA와 조율하고 전환 로그 정리). 화면은 중간 회색이 20% 이상인 만화/삽화 페이지를 자동으로 GC16으로 승격하고, 실제로 바뀐 128px 타일만 잔상 부채로 세어(회색 타일 2배) 불필요한 전체 갱신을 줄였습니다. swsusp 최대 절전용 드라이버 freeze/poweroff/restore 콜백도 커널에 포함합니다. v1.3.x에서 올리는 경우 `documents/Android11-Duet.sh`와 `android11/vendor.img`를 함께 바꾸세요(`system.img`·`data.img`는 v1.3.0과 같음). v1.3.1은 잠자기 중 커버 5 V 승압 해제와 REAGL 스캔 속도 개선, v1.3.0은 자체 구현 REAGL·DU4·겹침 파형 보존·커버→본체 충전 제어·본체 기준 배터리 표시, v1.2.2는 대기 소모를 순정 수준(약 2.1 mA)으로 줄인 릴리스입니다.
 
 **v1.1.0·v1.1.1 사용자는 v1.1.2 이상으로 올리세요.** 두 버전은 본체 배터리를 순정(133 mA)보다 센 466 mA 설정으로 충전해 배터리 수명에 좋지 않습니다. v1.1.2는 `documents/Android11-Duet.sh`만 바꾸면 되고, v1.2.0은 `system.img`와 `vendor.img`도 함께 바꿔야 합니다. 그 전까지는 KindleOS에서 충전하세요.
 
@@ -81,13 +81,13 @@ Android 부팅 시 펌웨어는 `/vendor/firmware`에 bind mount되어 커널의
 
 ## 빌드
 
-AOSP 11(`RSV1.210329.107` / Android 11 기반)과 Linux 6.12.123(NXP `linux-imx` `lf-6.12.49-2.2.0` + linux-stable v6.12.123, [saya6k/linux-imx `duet-6.12.123`](https://github.com/saya6k/linux-imx/tree/duet-6.12.123))을 사용합니다. 소스 트리와 패치, 빌드 방법은 [docs/BUILD.md](docs/BUILD.md)에 있습니다. v1.3.1 릴리스의 산출물은 다음 해시입니다(`system.img`, `vendor.img`, `data.img`는 v1.3.0과 같음).
+AOSP 11(`RSV1.210329.107` / Android 11 기반)과 Linux 6.12.123(NXP `linux-imx` `lf-6.12.49-2.2.0` + linux-stable v6.12.123, [saya6k/linux-imx `duet-6.12.123`](https://github.com/saya6k/linux-imx/tree/duet-6.12.123))을 사용합니다. 소스 트리와 패치, 빌드 방법은 [docs/BUILD.md](docs/BUILD.md)에 있습니다. v1.4.0 릴리스의 산출물은 다음 해시입니다(`system.img`, `data.img`는 v1.3.0과 같음).
 
 | 파일 | SHA-256 |
 |---|---|
-| `Android11-Duet.sh` | `8a504d7619adf513c91d8155c90fafd41d6ace87466b03941e0fa8b1ace17842` |
+| `Android11-Duet.sh` | `7bd9148a41c090e694ab9cb1d58c2de7863dc781e7b11be276d1723d31424ce9` |
 | `system.img` | `bc702e13d280c553c8b72d3e69d4dc0eb902f57223c88d300d2afc0eccea34c5` |
-| `vendor.img` | `e9c0b779b4960090dae002a3e2504527a83c5db4b6bc01389deca876b6dd2fcf` |
+| `vendor.img` | `f8b1f6801163951bd01628f286bfbe1d46f550ef4ea8dff2090151c62fc77c7c` |
 | `data.img` | `0a567be519ddbf85b5a8a159ce558a5aa063a0dd4816b02309888881b5e59864` |
 
 ## 라이선스

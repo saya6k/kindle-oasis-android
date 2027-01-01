@@ -46,6 +46,8 @@ Panel::Panel(int width, int height) : width_(width), height_(height) {
     tilesX_ = (width + kTile - 1) / kTile;
     tilesY_ = (height + kTile - 1) / kTile;
     debt_.assign(size_t(tilesX_) * size_t(tilesY_), 0);
+    tileChanged_.assign(size_t(tilesX_) * size_t(tilesY_), 0);
+    tileGrey_.assign(size_t(tilesX_) * size_t(tilesY_), 0);
     setPolicy(policy_);
 }
 void Panel::setPolicy(const PanelPolicy& policy) {
@@ -232,6 +234,10 @@ void Panel::present(const Rect* damage, size_t count, uint8_t* fb, size_t fbStri
         // Keeping the levels instead would need a fourth screen-sized buffer,
         // 1.55 MB held for the life of the system to save that.
         if (!policy_.fast || (alone && changeSpans(area, policy_.directPercent)) || !changeSpans(area, policy_.movePercent)) {
+            tileChanged_.assign(tileChanged_.size(), 0);
+            tileGrey_.assign(tileGrey_.size(), 0);
+            size_t midGreyPixels = 0;
+            const bool countMidGrey = policy_.greyGc16Percent > 0 && policy_.exact != Waveform::Gc16;
             for (int y = area.top; y < area.bottom; ++y) {
                 const size_t at = size_t(y) * width_ + area.left;
                 uint8_t* next = next_.data();
@@ -241,15 +247,33 @@ void Panel::present(const Rect* damage, size_t count, uint8_t* fb, size_t fbStri
                 if (!std::memcmp(next, s, size_t(width))) continue;
                 int a = 0, b = width;
                 differingSpan(next, s, &a, &b);
-                grey |= exactRow(next + a, s + a, b - a).grey;
+                const bool rowGrey = exactRow(next + a, s + a, b - a).grey;
+                grey |= rowGrey;
+                const int ty = y / kTile;
+                const int absL = area.left + a, absR = area.left + b;
+                const int tx0 = absL / kTile, tx1 = (absR - 1) / kTile;
+                for (int tx = tx0; tx <= tx1; ++tx) {
+                    const size_t ti = size_t(ty) * tilesX_ + tx;
+                    tileChanged_[ti] = 1;
+                    if (rowGrey) tileGrey_[ti] = 1;
+                }
+                if (countMidGrey) {
+                    for (int i = a; i < b; ++i)
+                        if (!blackOrWhite(next[i])) ++midGreyPixels;
+                }
                 std::memcpy(s + a, next + a, size_t(b - a));
-                std::memcpy(fb + size_t(y) * fbStride + area.left + a, next + a, size_t(b - a));
-                include(&box, area.left + a, y, area.left + b, y + 1);
+                std::memcpy(fb + size_t(y) * fbStride + absL, next + a, size_t(b - a));
+                include(&box, absL, y, absR, y + 1);
             }
             // Only without a first pass at all can something be owed here: the
             // policy changed while it was.
             if (contains(area, pending_)) pending_ = {0, 0, 0, 0};
-            if (!isEmpty(box)) updates->push_back(charge(!grey ? plainUpdate(box) : isPage(box) ? exactUpdate(box) : PanelUpdate{box, Waveform::Gl16, false}));
+            if (!isEmpty(box)) {
+                const PanelUpdate upd = !grey ? plainUpdate(box)
+                                      : isPage(box) ? exactUpdate(box, midGreyPixels)
+                                      : PanelUpdate{box, Waveform::Gl16, false};
+                updates->push_back(charge(upd, true));
+            }
             continue;
         }
         for (int y = area.top; y < area.bottom; ++y) {
@@ -336,7 +360,10 @@ PanelUpdate Panel::plainUpdate(const Rect& box) const {
 // A page shown with the 16-level waveform. What it leaves behind is charged
 // to the squares it covered (charge), and the screen is cleared there once
 // enough has built up.
-PanelUpdate Panel::exactUpdate(const Rect& box) const {
+PanelUpdate Panel::exactUpdate(const Rect& box, size_t midGreyPixels) const {
+    if (policy_.exact != Waveform::Gc16 && policy_.greyGc16Percent > 0 &&
+        (long long)midGreyPixels * 100 >= area(box) * (long long)policy_.greyGc16Percent)
+        return {box, Waveform::Gc16, true};
     return {box, policy_.exact, policy_.exact != Waveform::Gl16};
 }
 // Every update passes through here on its way out.
@@ -354,7 +381,7 @@ PanelUpdate Panel::exactUpdate(const Rect& box) const {
 // every `fullEvery` pages, while a list or a dragged icon -- far smaller than
 // a page, and never counted before -- now clears the part of the screen it
 // has been smearing.
-PanelUpdate Panel::charge(PanelUpdate update) {
+PanelUpdate Panel::charge(PanelUpdate update, bool useTileMask) {
     if (debt_.empty() || !policy_.fullEvery) return update;
     const Rect& r = update.rect;
     if (isEmpty(r)) return update;
@@ -368,8 +395,14 @@ PanelUpdate Panel::charge(PanelUpdate update) {
     Rect owed{0, 0, 0, 0};
     for (int ty = y0; ty <= y1; ++ty) {
         for (int tx = x0; tx <= x1; ++tx) {
-            uint8_t& n = debt_[size_t(ty) * tilesX_ + tx];
-            if (n < 255) ++n;
+            const size_t ti = size_t(ty) * tilesX_ + tx;
+            uint8_t delta = 1;
+            if (useTileMask) {
+                if (!tileChanged_[ti]) continue;
+                delta = tileGrey_[ti] ? 2 : 1;
+            }
+            uint8_t& n = debt_[ti];
+            n = n > 255 - delta ? 255 : uint8_t(n + delta);
             if (n >= policy_.fullEvery)
                 include(&owed, tx * kTile, ty * kTile, (tx + 1) * kTile, (ty + 1) * kTile);
         }
@@ -423,6 +456,10 @@ bool Panel::settle(uint8_t* fb, size_t fbStride, PanelUpdate* update) {
     pending_ = touched_ = {0, 0, 0, 0};
     const int width = area.right - area.left;
     Rect box{0, 0, 0, 0};
+    tileChanged_.assign(tileChanged_.size(), 0);
+    tileGrey_.assign(tileGrey_.size(), 0);
+    size_t midGreyPixels = 0;
+    const bool countMidGrey = policy_.greyGc16Percent > 0 && policy_.exact != Waveform::Gc16;
     for (int y = area.top; y < area.bottom; ++y) {
         const size_t at = size_t(y) * width_ + area.left;
         const uint8_t* t = target_.data() + at;
@@ -430,9 +467,22 @@ bool Panel::settle(uint8_t* fb, size_t fbStride, PanelUpdate* update) {
         if (!std::memcmp(s, t, size_t(width))) continue;
         int a = 0, b = width;
         differingSpan(s, t, &a, &b);
+        const bool rowGrey = exactRow(t + a, s + a, b - a).grey;
+        const int ty = y / kTile;
+        const int absL = area.left + a, absR = area.left + b;
+        const int tx0 = absL / kTile, tx1 = (absR - 1) / kTile;
+        for (int tx = tx0; tx <= tx1; ++tx) {
+            const size_t ti = size_t(ty) * tilesX_ + tx;
+            tileChanged_[ti] = 1;
+            if (rowGrey) tileGrey_[ti] = 1;
+        }
+        if (countMidGrey) {
+            for (int i = a; i < b; ++i)
+                if (!blackOrWhite(t[i])) ++midGreyPixels;
+        }
         std::memcpy(s + a, t + a, size_t(b - a));
-        std::memcpy(fb + size_t(y) * fbStride + area.left + a, t + a, size_t(b - a));
-        include(&box, area.left + a, y, area.left + b, y + 1);
+        std::memcpy(fb + size_t(y) * fbStride + absL, t + a, size_t(b - a));
+        include(&box, absL, y, absR, y + 1);
     }
     // Everything outside the box already shows its level, so a larger area of
     // the framebuffer, or all of it, is the picture as well.
@@ -441,7 +491,9 @@ bool Panel::settle(uint8_t* fb, size_t fbStride, PanelUpdate* update) {
         return true;
     }
     if (isEmpty(box)) return false;
-    *update = charge(isPage(box) ? exactUpdate(box) : PanelUpdate{box, Waveform::Gl16, false});
+    const PanelUpdate upd = isPage(box) ? exactUpdate(box, midGreyPixels)
+                                        : PanelUpdate{box, Waveform::Gl16, false};
+    *update = charge(upd, true);
     return true;
 }
 }  // namespace duet
