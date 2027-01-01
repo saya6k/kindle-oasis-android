@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- E-Ink: black on white -->
+<resources>
+    <color name="primary">#FF000000</color>
+    <color name="secondary">#FFFFFFFF</color>
+    <color name="hairline">#FF000000</color>
+    <color name="downloads_icon_background">#FF000000</color>
+    <color name="app_icon_background">#FF000000</color>
+    <color name="shortcut_foreground">#FF000000</color>
+    <color name="empty_state_text_color">#FF000000</color>
+    <color name="error_image_color">#FF000000</color>
+    <color name="doc_list_item_subtitle_enabled">#FF000000</color>
+    <color name="list_divider_color">#FF000000</color>
+    <color name="profile_tab_default_color">#FF000000</color>
+    <color name="tab_unselected_text_color">#FF000000</color>
+    <color name="fragment_pick_inactive_text_color">#FF000000</color>
+</resources>

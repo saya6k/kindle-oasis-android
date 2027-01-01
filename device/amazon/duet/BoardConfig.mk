@@ -10,13 +10,11 @@ TARGET_ARCH_VARIANT := armv7-a-neon
 TARGET_CPU_ABI := armeabi-v7a
 TARGET_CPU_ABI2 := armeabi
 TARGET_CPU_VARIANT := cortex-a9
-TARGET_USES_64_BIT_BINDER := true
 
 TARGET_BOARD_PLATFORM := imx6sl
 TARGET_BOOTLOADER_BOARD_NAME := duet
 
 # System-as-root + separate vendor partition (mounted from loop images by handoff preinit)
-BOARD_BUILD_SYSTEM_ROOT_IMAGE := true
 BOARD_SYSTEMIMAGE_FILE_SYSTEM_TYPE := ext4
 BOARD_VENDORIMAGE_FILE_SYSTEM_TYPE := ext4
 TARGET_COPY_OUT_VENDOR := vendor
@@ -25,7 +23,6 @@ BOARD_VENDORIMAGE_PARTITION_SIZE := 268435456
 BOARD_USERDATAIMAGE_PARTITION_SIZE := 1073741824
 BOARD_FLASH_BLOCK_SIZE := 4096
 
-BOARD_VNDK_VERSION := current
 PRODUCT_FULL_TREBLE_OVERRIDE := true
 
 # Display: native HWC 2.1 + NEON 2D luma composer (1072x1448 @ 300 dpi)
@@ -52,12 +49,16 @@ WIFI_HIDL_UNIFIED_SUPPLICANT_SERVICE_RC_ENTRY := true
 # VINTF manifest
 DEVICE_MANIFEST_FILE := device/amazon/duet/manifest.xml
 
-# SELinux policy (split vendor/public/private for Android 11 Treble)
+# SELinux policy (vendor + system_ext public/private)
 BOARD_SEPOLICY_DIRS += device/amazon/duet/sepolicy/vendor
-BOARD_PLAT_PUBLIC_SEPOLICY_DIR := device/amazon/duet/sepolicy/public
-BOARD_PLAT_PRIVATE_SEPOLICY_DIR := device/amazon/duet/sepolicy/private
+SYSTEM_EXT_PUBLIC_SEPOLICY_DIRS += device/amazon/duet/sepolicy/public
+SYSTEM_EXT_PRIVATE_SEPOLICY_DIRS += device/amazon/duet/sepolicy/private
 
 # Release keys (sign with private keys when present)
 ifneq ($(wildcard /home/builder/release-keys/releasekey.x509.pem),)
 PRODUCT_DEFAULT_DEV_CERTIFICATE := /home/builder/release-keys/releasekey
 endif
+BOARD_SHIPPING_API_LEVEL := 27
+
+# Creates the /metadata mountpoint; init.duet.rc mounts a tmpfs there.
+BOARD_USES_METADATA_PARTITION := true

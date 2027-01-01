@@ -1,0 +1,14 @@
+diff --git a/service/ServiceConnectivityResources/res/values/config.xml b/service/ServiceConnectivityResources/res/values/config.xml
+index 514563b..488b341 100644
+--- a/service/ServiceConnectivityResources/res/values/config.xml
++++ b/service/ServiceConnectivityResources/res/values/config.xml
+@@ -32,7 +32,8 @@
+     <string translatable="false" name="config_networkCaptivePortalServerUrl"></string>
+ 
+     <!-- The maximum duration (in milliseconds) we expect a network transition to take -->
+-    <integer name="config_networkTransitionTimeout">60000</integer>
++    <!-- Kindle: Wi-Fi is the only network, and it is off in suspend. Do not stay awake for another. -->
++    <integer name="config_networkTransitionTimeout">1000</integer>
+ 
+     <!-- Configuration of network interfaces that support WakeOnLAN -->
+     <string-array translatable="false" name="config_wakeonlan_supported_interfaces">

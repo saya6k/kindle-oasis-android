@@ -6,14 +6,14 @@ SPDX-PackageDownloadLocation = "NOASSERTION"
 [[annotations]]
 path = "**"
 precedence = "closest"
-SPDX-FileCopyrightText = "2026 The Kindle Oasis Android 11 port authors"
+SPDX-FileCopyrightText = "2026 The Kindle Oasis Android port authors"
 SPDX-License-Identifier = "Apache-2.0"
 
 # Boot chain, preinit/launcher scripts, kernel patch and EPDC tools: GPL-2.0-only
 [[annotations]]
-path = ["boot/**", "patches/kernel/**", "scripts/local-a11/a10-init*", "scripts/local-a11/a11-launcher*.sh", "scripts/local-a11/footprint612.py", "scripts/local-a11/splash-kver.py", "scripts/local-a11/epdc-*.c", "scripts/final-fixes/engine-guard.h"]
+path = ["boot/**", "patches/kernel/**", "scripts/local-a17/a10-init*", "scripts/local-a17/a17-launcher-public.sh", "scripts/local-a17/footprint612.py", "scripts/local-a17/splash-kver17.py", "scripts/local-a17/epdc-*.c"]
 precedence = "closest"
-SPDX-FileCopyrightText = "2026 The Kindle Oasis Android 11 port authors"
+SPDX-FileCopyrightText = "2026 The Kindle Oasis Android port authors"
 SPDX-License-Identifier = "GPL-2.0-only"
 
 # SHA-256 implementation

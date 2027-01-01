@@ -5,6 +5,7 @@ __pycache__/
 *.img.gz
 *.img.zst
 Android11-Duet.sh
+Android17-Duet.sh
 /out/
 /build/
 /work/

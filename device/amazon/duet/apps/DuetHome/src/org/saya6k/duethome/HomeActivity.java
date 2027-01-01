@@ -16,14 +16,12 @@ import android.graphics.Color;
 import android.graphics.ColorMatrix;
 import android.graphics.ColorMatrixColorFilter;
 import android.graphics.Paint;
-import android.graphics.Typeface;
+import android.graphics.drawable.AdaptiveIconDrawable;
 import android.graphics.drawable.BitmapDrawable;
 import android.graphics.drawable.ColorDrawable;
 import android.graphics.drawable.Drawable;
-import android.os.BatteryManager;
 import android.os.Bundle;
 import android.text.TextUtils;
-import android.text.format.DateFormat;
 import android.util.TypedValue;
 import android.view.Gravity;
 import android.view.View;
@@ -39,34 +37,27 @@ import java.text.Collator;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.Comparator;
-import java.util.Date;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Set;
 
 /**
- * License-clean E-Ink home for Kindle Oasis: clock, date, battery, and a grid of
- * installed launcher activities on a plain white background, with no transitions.
+ * License-clean E-Ink home for Kindle Oasis: a grid of installed launcher activities on a
+ * plain white background, with no transitions. Time and battery are in the status bar.
  */
 public class HomeActivity extends Activity {
     private static final String PKG_BROWSER = "org.chromium.webview_shell";
     private static final String PKG_FILES = "com.android.documentsui";
     private static final String PKG_SETTINGS = "com.android.settings";
-
     private static final int ICON_DP = 68;
 
     private final List<AppEntry> entries = new ArrayList<>();
     private AppAdapter adapter;
-    private TextView timeView;
-    private TextView dateView;
-    private TextView batteryView;
-    private boolean receiverRegistered;
     private boolean resumed;
-    private boolean appsStale = true;
 
     // Kept for the activity's lifetime: listing the apps decodes every icon, so it is only
-    // repeated when an app changed.
+    // repeated when an app changed or, at boot, once the unlock makes the rest visible.
     private final BroadcastReceiver appsReceiver = new BroadcastReceiver() {
         @Override
         public void onReceive(Context context, Intent intent) {
@@ -76,22 +67,18 @@ public class HomeActivity extends Activity {
             }
         }
     };
+    private boolean appsStale = true;
 
-    private final BroadcastReceiver tickReceiver = new BroadcastReceiver() {
-        @Override
-        public void onReceive(Context context, Intent intent) {
-            String action = intent.getAction();
-            if (Intent.ACTION_BATTERY_CHANGED.equals(action)) {
-                updateBattery(intent);
-            } else {
-                updateClock();
-            }
-        }
-    };
+    @Override
+    protected void onDestroy() {
+        super.onDestroy();
+        unregisterReceiver(appsReceiver);
+    }
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
+        registerReceiver(appsReceiver, new IntentFilter(Intent.ACTION_USER_UNLOCKED));
         IntentFilter packages = new IntentFilter(Intent.ACTION_PACKAGE_ADDED);
         packages.addAction(Intent.ACTION_PACKAGE_REMOVED);
         packages.addAction(Intent.ACTION_PACKAGE_CHANGED);
@@ -102,49 +89,7 @@ public class HomeActivity extends Activity {
         LinearLayout root = new LinearLayout(this);
         root.setOrientation(LinearLayout.VERTICAL);
         root.setBackgroundColor(Color.WHITE);
-        root.setPadding(dp(32), dp(36), dp(32), dp(12));
-
-        LinearLayout header = new LinearLayout(this);
-        header.setOrientation(LinearLayout.HORIZONTAL);
-        header.setGravity(Gravity.BOTTOM);
-        header.setLayoutParams(new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
-
-        LinearLayout left = new LinearLayout(this);
-        left.setOrientation(LinearLayout.VERTICAL);
-        left.setLayoutParams(new LinearLayout.LayoutParams(
-                0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-
-        timeView = new TextView(this);
-        timeView.setTextColor(Color.BLACK);
-        timeView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 64);
-        timeView.setTypeface(Typeface.create("sans-serif-light", Typeface.NORMAL));
-        timeView.setIncludeFontPadding(false);
-        left.addView(timeView);
-
-        dateView = new TextView(this);
-        dateView.setTextColor(Color.BLACK);
-        dateView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 22);
-        dateView.setPadding(0, dp(8), 0, 0);
-        left.addView(dateView);
-        header.addView(left);
-
-        batteryView = new TextView(this);
-        batteryView.setTextColor(Color.BLACK);
-        batteryView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 20);
-        batteryView.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
-        batteryView.setGravity(Gravity.END);
-        batteryView.setPadding(dp(16), 0, 0, dp(4));
-        header.addView(batteryView);
-        root.addView(header);
-
-        View rule = new View(this);
-        rule.setBackgroundColor(Color.BLACK);
-        LinearLayout.LayoutParams ruleParams = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, Math.max(1, dp(1)));
-        ruleParams.topMargin = dp(24);
-        ruleParams.bottomMargin = dp(12);
-        root.addView(rule, ruleParams);
+        root.setPadding(dp(32), dp(52), dp(32), dp(12));
 
         GridView grid = new GridView(this);
         grid.setNumColumns(3);
@@ -168,19 +113,6 @@ public class HomeActivity extends Activity {
     @Override
     protected void onResume() {
         super.onResume();
-        if (!receiverRegistered) {
-            IntentFilter filter = new IntentFilter();
-            filter.addAction(Intent.ACTION_TIME_TICK);
-            filter.addAction(Intent.ACTION_TIME_CHANGED);
-            filter.addAction(Intent.ACTION_TIMEZONE_CHANGED);
-            filter.addAction(Intent.ACTION_BATTERY_CHANGED);
-            Intent sticky = registerReceiver(tickReceiver, filter);
-            receiverRegistered = true;
-            if (sticky != null) {
-                updateBattery(sticky);
-            }
-        }
-        updateClock();
         resumed = true;
         if (appsStale) {
             reloadApps();
@@ -188,42 +120,9 @@ public class HomeActivity extends Activity {
     }
 
     @Override
-    protected void onDestroy() {
-        super.onDestroy();
-        unregisterReceiver(appsReceiver);
-    }
-
-    @Override
     protected void onPause() {
         super.onPause();
         resumed = false;
-        if (receiverRegistered) {
-            unregisterReceiver(tickReceiver);
-            receiverRegistered = false;
-        }
-    }
-
-    private void updateClock() {
-        Date now = new Date();
-        timeView.setText(DateFormat.getTimeFormat(this).format(now));
-        dateView.setText(java.text.DateFormat.getDateInstance(
-                java.text.DateFormat.FULL, Locale.getDefault()).format(now));
-    }
-
-    private void updateBattery(Intent intent) {
-        int level = intent.getIntExtra(BatteryManager.EXTRA_LEVEL, -1);
-        int scale = intent.getIntExtra(BatteryManager.EXTRA_SCALE, 100);
-        int status = intent.getIntExtra(BatteryManager.EXTRA_STATUS, -1);
-        if (level < 0 || scale <= 0) {
-            batteryView.setText("");
-            return;
-        }
-        int percent = Math.round(level * 100f / scale);
-        boolean charging = status == BatteryManager.BATTERY_STATUS_CHARGING
-                || status == BatteryManager.BATTERY_STATUS_FULL;
-        batteryView.setText(charging
-                ? getString(R.string.battery_charging, percent)
-                : getString(R.string.battery_level, percent));
     }
 
     private void reloadApps() {
@@ -275,23 +174,37 @@ public class HomeActivity extends Activity {
         adapter.notifyDataSetChanged();
     }
 
-    /** An icon for a grey panel: in greys with more contrast, drawn once as a bitmap. */
+    /**
+     * An icon for a grey panel: the app's own single-colour one, in black like the three drawn
+     * here, or else its usual one in greys with more contrast. Drawn once, as a bitmap.
+     */
     private Drawable einkIcon(Drawable icon) {
         final int size = dp(ICON_DP);
         final Bitmap bitmap = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888);
         final Canvas canvas = new Canvas(bitmap);
-        final ColorMatrix grey = new ColorMatrix();
-        grey.setSaturation(0);
-        final float c = 1.5f;
-        final float o = 127.5f * (1 - c);
-        grey.postConcat(new ColorMatrix(new float[] {
-                c, 0, 0, 0, o, 0, c, 0, 0, o, 0, 0, c, 0, o, 0, 0, 0, 1, 0}));
-        final Paint paint = new Paint();
-        paint.setColorFilter(new ColorMatrixColorFilter(grey));
-        canvas.saveLayer(null, paint);
-        icon.setBounds(0, 0, size, size);
-        icon.draw(canvas);
-        canvas.restore();
+        final Drawable mono = icon instanceof AdaptiveIconDrawable
+                ? ((AdaptiveIconDrawable) icon).getMonochrome() : null;
+        if (mono != null) {
+            // The layers of an adaptive icon are half as large again as what is seen of them.
+            final int extra = Math.round(size * AdaptiveIconDrawable.getExtraInsetFraction());
+            final Drawable black = mono.mutate();
+            black.setTint(Color.BLACK);
+            black.setBounds(-extra, -extra, size + extra, size + extra);
+            black.draw(canvas);
+        } else {
+            final ColorMatrix grey = new ColorMatrix();
+            grey.setSaturation(0);
+            final float c = 1.5f;
+            final float o = 127.5f * (1 - c);
+            grey.postConcat(new ColorMatrix(new float[] {
+                    c, 0, 0, 0, o, 0, c, 0, 0, o, 0, 0, c, 0, o, 0, 0, 0, 1, 0}));
+            final Paint paint = new Paint();
+            paint.setColorFilter(new ColorMatrixColorFilter(grey));
+            canvas.saveLayer(null, paint);
+            icon.setBounds(0, 0, size, size);
+            icon.draw(canvas);
+            canvas.restore();
+        }
         return new BitmapDrawable(getResources(), bitmap);
     }
 

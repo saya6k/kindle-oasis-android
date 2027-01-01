@@ -1,0 +1,63 @@
+diff --git a/apex/mediaswcodec.rc b/apex/mediaswcodec.rc
+index 46799c7..97fa70a 100644
+--- a/apex/mediaswcodec.rc
++++ b/apex/mediaswcodec.rc
+@@ -2,6 +2,9 @@
+ ##  where writepid has not yet been replaced by task_profiles
+ ##
+ service media.swcodec /apex/com.android.media.swcodec/bin/mediaswcodec
++    # Kindle: servicemanager starts it when somebody asks; mediaserver.rc stops it.
++    interface aidl android.hardware.media.c2.IComponentStore/software
++    disabled
+     class main
+     user mediacodec
+     group camera drmrpc mediadrm
+diff --git a/media/mediaserver/mediaserver.rc b/media/mediaserver/mediaserver.rc
+index 05373c9..ed724cf 100644
+--- a/media/mediaserver/mediaserver.rc
++++ b/media/mediaserver/mediaserver.rc
+@@ -2,8 +2,20 @@ on property:init.svc.media=*
+     setprop init.svc.mediadrm ${init.svc.media}
+ 
+ service media /system/bin/mediaserver
++    # Kindle: servicemanager starts it when somebody asks; mediaserver.rc stops it.
++    interface aidl media.player
++    interface aidl media.resource_manager
++    interface aidl media.resource_observer
++    disabled
+     class main
+     user media
+     group audio camera inet net_bt net_bt_admin net_bw_acct drmrpc mediadrm
+     ioprio rt 4
+     task_profiles ProcessCapacityHigh HighPerformance
++
++# Kindle: nothing to hear without headphones. Asking for one of them starts it again.
++on property:sys.kindle.audio=0
++    stop media
++    stop mediaextractor
++    stop mediametrics
++    stop media.swcodec
+diff --git a/services/mediaextractor/mediaextractor.rc b/services/mediaextractor/mediaextractor.rc
+index 4fb50d0..e2213d2 100644
+--- a/services/mediaextractor/mediaextractor.rc
++++ b/services/mediaextractor/mediaextractor.rc
+@@ -1,4 +1,7 @@
+ service mediaextractor /system/bin/mediaextractor
++    # Kindle: servicemanager starts it when somebody asks; mediaserver.rc stops it.
++    interface aidl media.extractor
++    disabled
+     class main
+     user mediaex
+     group drmrpc mediadrm
+diff --git a/services/mediametrics/mediametrics.rc b/services/mediametrics/mediametrics.rc
+index c27403d..4acb651 100644
+--- a/services/mediametrics/mediametrics.rc
++++ b/services/mediametrics/mediametrics.rc
+@@ -1,4 +1,7 @@
+ service mediametrics /system/bin/mediametrics
++    # Kindle: servicemanager starts it when somebody asks; mediaserver.rc stops it.
++    interface aidl media.metrics
++    disabled
+     class main
+     user media
+     group media

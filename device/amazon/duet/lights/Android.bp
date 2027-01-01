@@ -1,15 +1,15 @@
 // SPDX-License-Identifier: Apache-2.0
-cc_library_shared {
-    name: "lights.duet",
+cc_binary {
+    name: "android.hardware.lights-service.duet",
     vendor: true,
     relative_install_path: "hw",
-    srcs: ["lights.c"],
+    srcs: ["Lights.cpp"],
+    init_rc: ["android.hardware.lights-service.duet.rc"],
+    vintf_fragments: ["android.hardware.lights-service.duet.xml"],
     shared_libs: [
-        "liblog",
-        "libcutils",
+        "libbase",
+        "libbinder_ndk",
+        "android.hardware.light-V2-ndk",
     ],
-    header_libs: [
-        "libhardware_headers",
-    ],
-    cflags: ["-Wall", "-Wextra"],
+    cflags: ["-Wall", "-Wextra", "-Werror"],
 }

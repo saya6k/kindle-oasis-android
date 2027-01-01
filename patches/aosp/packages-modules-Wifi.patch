@@ -1,0 +1,89 @@
+diff --git a/service/Android.bp b/service/Android.bp
+index 6f9044c..bf1fceb 100644
+--- a/service/Android.bp
++++ b/service/Android.bp
+@@ -148,10 +148,8 @@ java_library {
+         // The profile is updated monthly with the bootclasspath/system_server
+         // profiles based on the data from Dogfooders, and before mainline
+         // releases. go/boot-image-profiles.
+-        profile: select(release_flag("RELEASE_SERVICE_WIFI_SPEED_PROFILE_ART_COMPILATION"), {
+-            true: "art-profile",
+-            false: "",
+-        }),
++        // duet: always, one slow core runs this after every wake-up.
++        profile: "art-profile",
+     },
+ 
+     // need to include `libs` so that Soong doesn't complain about missing classes after jarjaring
+diff --git a/service/ServiceWifiResources/res/values/config.xml b/service/ServiceWifiResources/res/values/config.xml
+index df17dbc..cdb95c3 100644
+--- a/service/ServiceWifiResources/res/values/config.xml
++++ b/service/ServiceWifiResources/res/values/config.xml
+@@ -788,7 +788,7 @@
+ 
+     <!-- Integer indicating the RSSI and link layer stats polling interval (regular interval) in
+     milliseconds when device is connected and screen is on -->
+-    <integer translatable="false" name="config_wifiPollRssiIntervalMilliseconds">3000</integer>
++    <integer translatable="false" name="config_wifiPollRssiIntervalMilliseconds">0</integer>
+ 
+     <!-- Integer indicating the RSSI and link layer stats polling interval (long interval) in
+     milliseconds when device is connected and screen is on. The long interval is to reduce
+diff --git a/service/art-profile b/service/art-profile
+index e0e193d..3394f44 100644
+--- a/service/art-profile
++++ b/service/art-profile
+@@ -100,3 +100,23 @@ HPLcom/android/wifi/x/com/google/protobuf/MessageSchema;->newInstance()Ljava/lan
+ HPLcom/android/wifi/x/com/google/protobuf/MessageSchema;->numberAt(I)I
+ HPLcom/android/wifi/x/com/google/protobuf/MessageSchema;->slowPositionForFieldNumber(II)I
+ HPLcom/android/wifi/x/com/google/protobuf/UnknownFieldSetLiteSchema;->makeImmutable(Ljava/lang/Object;)V+]Lcom/android/wifi/x/com/google/protobuf/UnknownFieldSetLiteSchema;Lcom/android/wifi/x/com/google/protobuf/UnknownFieldSetLiteSchema;
++# Kindle: the paths behind connecting after every wake-up, interpreted until now.
++HSPLcom/android/server/wifi/ActiveModeWarden;->*
++HSPLcom/android/server/wifi/ClientModeImpl;->*
++HSPLcom/android/server/wifi/WifiConnectivityManager;->*
++HSPLcom/android/server/wifi/WifiConfigManager;->*
++HSPLcom/android/server/wifi/WifiConfigStore;->*
++HSPLcom/android/server/wifi/WifiNative;->*
++HSPLcom/android/server/wifi/WifiMonitor;->*
++HSPLcom/android/server/wifi/WifiNetworkSelector;->*
++HSPLcom/android/server/wifi/WifiNetworkSuggestionsManager;->*
++HSPLcom/android/server/wifi/WifiScoreReport;->*
++HSPLcom/android/server/wifi/WifiHealthMonitor;->*
++HSPLcom/android/server/wifi/WifiMetrics;->*
++HSPLcom/android/server/wifi/WifiDataStall;->*
++HSPLcom/android/server/wifi/ScanRequestProxy;->*
++HSPLcom/android/server/wifi/SupplicantStaNetworkHalAidlImpl;->*
++HSPLcom/android/server/wifi/ExtendedWifiInfo;->*
++HSPLcom/android/server/wifi/WifiCandidates;->*
++HSPLcom/android/server/wifi/WifiLastResortWatchdog;->*
++HSPLcom/android/server/wifi/ConcreteClientModeManager;->*
+diff --git a/service/java/com/android/server/wifi/ClientModeImpl.java b/service/java/com/android/server/wifi/ClientModeImpl.java
+index 3991865..83cc895 100644
+--- a/service/java/com/android/server/wifi/ClientModeImpl.java
++++ b/service/java/com/android/server/wifi/ClientModeImpl.java
+@@ -7063,8 +7063,11 @@ public class ClientModeImpl extends StateMachine implements ClientMode {
+                                     .getDeviceMobilityState();
+                             mRssiMonitor.updatePollRssiInterval(curState);
+                         }
+-                        sendMessageDelayed(obtainMessage(CMD_RSSI_POLL, mRssiPollToken, 0),
+-                                mWifiGlobals.getPollRssiIntervalMillis());
++                        // duet: interval 0 reads the signal once per connection and screen-on.
++                        if (mWifiGlobals.getPollRssiIntervalMillis() > 0) {
++                            sendMessageDelayed(obtainMessage(CMD_RSSI_POLL, mRssiPollToken, 0),
++                                    mWifiGlobals.getPollRssiIntervalMillis());
++                        }
+                         if (isPrimary()) {
+                             mWifiTrafficPoller.notifyOnDataActivity(
+                                     mWifiInfo.txSuccess, mWifiInfo.rxSuccess);
+@@ -7083,8 +7086,10 @@ public class ClientModeImpl extends StateMachine implements ClientMode {
+                         long txBytes = mFacade.getTotalTxBytes() - mFacade.getMobileTxBytes();
+                         long rxBytes = mFacade.getTotalRxBytes() - mFacade.getMobileRxBytes();
+                         updateLinkLayerStatsRssiSpeedFrequencyCapabilities(txBytes, rxBytes);
+-                        sendMessageDelayed(obtainMessage(CMD_RSSI_POLL, mRssiPollToken, 0),
+-                                mWifiGlobals.getPollRssiIntervalMillis());
++                        if (mWifiGlobals.getPollRssiIntervalMillis() > 0) {
++                            sendMessageDelayed(obtainMessage(CMD_RSSI_POLL, mRssiPollToken, 0),
++                                    mWifiGlobals.getPollRssiIntervalMillis());
++                        }
+                         mWifiMetrics.logAsynchronousEvent(mInterfaceName,
+                                 WifiUsabilityStatsEntry.CAPTURE_EVENT_TYPE_RSSI_POLLING_ENABLED);
+                     }

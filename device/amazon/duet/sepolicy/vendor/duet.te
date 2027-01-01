@@ -1,14 +1,14 @@
 # Kindle Oasis (duet) vendor SELinux rules
 type sysfs_duet_accel, fs_type, sysfs_type;
 
-# Battery cover ("soda") sysfs access & status publishing for health@2.1 HAL
+# Battery cover ("soda") sysfs access & status publishing for the health HAL
 allow hal_health_default sysfs_batteryinfo:file r_file_perms;
 allow hal_health_default sysfs_batteryinfo:dir r_dir_perms;
 set_prop(hal_health_default, vendor_kindle_battery_prop)
 get_prop(system_app, vendor_kindle_battery_prop)
 get_prop(platform_app, vendor_kindle_battery_prop)
 
-# Frontlight sysfs access for light@2.0 HAL
+# Frontlight sysfs access for the lights HAL
 allow hal_light_default sysfs_leds:file rw_file_perms;
 allow hal_light_default sysfs_leds:dir r_dir_perms;
 
@@ -26,3 +26,6 @@ allow hal_sensors_default sysfs_duet_accel:dir r_dir_perms;
 # Bluetooth UART3 & rfkill access for bluetooth@1.0 HAL
 allow hal_bluetooth_default hci_attach_dev:chr_file rw_file_perms;
 allow hal_bluetooth_default sysfs_bluetooth_writable:file rw_file_perms;
+
+# The composer looks up the allocator for its own buffers.
+hal_client_domain(hal_graphics_composer_default, hal_graphics_allocator)

@@ -1,0 +1,28 @@
+diff --git a/services/gpuservice/gpuservice.rc b/services/gpuservice/gpuservice.rc
+index 0da8bd3..166ca92 100644
+--- a/services/gpuservice/gpuservice.rc
++++ b/services/gpuservice/gpuservice.rc
+@@ -1,4 +1,6 @@
+ service gpu /system/bin/gpuservice
++    # Kindle: nothing here uses it; callers cope with it missing.
++    disabled
+     class core
+     user gpu_service
+     group graphics readtracefs
+diff --git a/services/surfaceflinger/SurfaceFlinger.cpp b/services/surfaceflinger/SurfaceFlinger.cpp
+index 7565080..d242c79 100644
+--- a/services/surfaceflinger/SurfaceFlinger.cpp
++++ b/services/surfaceflinger/SurfaceFlinger.cpp
+@@ -4404,7 +4404,11 @@ sp<DisplayDevice> SurfaceFlinger::setupNewDisplayDeviceInternal(
+         creationArgs.supportedPerFrameMetadata = getHwComposer().getSupportedPerFrameMetadata(*id);
+     }
+ 
+-    compositionSurface->allocateBuffers();
++    // duet: the composer draws every layer itself, and these two 6 MB buffers were never used.
++    // The first frame that needs one allocates it.
++    if (!base::GetBoolProperty("ro.kindle.eink_windows"s, false)) {
++        compositionSurface->allocateBuffers();
++    }
+     sp<ANativeWindow> nativeWindow = compositionSurface;
+     creationArgs.nativeWindow = nativeWindow;
+ 

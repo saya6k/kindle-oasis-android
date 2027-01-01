@@ -1,0 +1,10 @@
+diff --git a/flag_values/cp2a/RELEASE_PACKAGE_WEBVIEW_VERSION.textproto b/flag_values/cp2a/RELEASE_PACKAGE_WEBVIEW_VERSION.textproto
+index 4c519b9..d6a9de2 100644
+--- a/flag_values/cp2a/RELEASE_PACKAGE_WEBVIEW_VERSION.textproto
++++ b/flag_values/cp2a/RELEASE_PACKAGE_WEBVIEW_VERSION.textproto
+@@ -1,4 +1,4 @@
+ name: "RELEASE_PACKAGE_WEBVIEW_VERSION"
+ value {
+-  string_value: "145.0.7632.218"
++  string_value: "160.0.8195.60"
+ }

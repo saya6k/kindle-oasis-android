@@ -1,0 +1,11 @@
+diff --git a/identity/credstore.rc b/identity/credstore.rc
+index d9e989a..f2aefe0 100644
+--- a/identity/credstore.rc
++++ b/identity/credstore.rc
+@@ -1,4 +1,6 @@
+ service credstore /system/bin/credstore /data/misc/credstore
++    # Kindle: nothing here uses it; callers cope with it missing.
++    disabled
+     class core
+     user credstore
+     group credstore

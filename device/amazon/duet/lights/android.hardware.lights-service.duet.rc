@@ -1,0 +1,5 @@
+service vendor.light-duet /vendor/bin/hw/android.hardware.lights-service.duet
+    class hal
+    user system
+    group system
+    shutdown critical

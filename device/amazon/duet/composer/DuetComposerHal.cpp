@@ -722,7 +722,9 @@ class DuetComposerHal : public ComposerHal {
 
     bool toDuetLayer(const LayerState& in, duet::Layer* out) const {
         *out = {};
-        if (in.requestedType == IComposerClient::Composition::SIDEBAND ||
+        // A layer SurfaceFlinger asks to draw itself must stay CLIENT (HWC 2.1).
+        if (in.requestedType == IComposerClient::Composition::CLIENT ||
+            in.requestedType == IComposerClient::Composition::SIDEBAND ||
             in.requestedType == IComposerClient::Composition::CURSOR)
             return false;
         out->frame = {in.displayFrame.left, in.displayFrame.top,
