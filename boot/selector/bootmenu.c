@@ -35,17 +35,23 @@
 #define DEFAULT_FB "/dev/fb0"
 #define DEFAULT_LOG "/tmp/bootmenu.log"
 #define BAR_CELLS 10
-#define BAR_CELL_W 60
+#define BAR_CELL_W 58
 #define BAR_CELL_H 28
-#define BAR_GAP 8
-#define BAR_X 200
+#define BAR_GAP 10
+#define BAR_X 201
 #define BAR_Y 1324
 #define MENU_BG 0xf2
 #define BAR_OUTLINE 0x10
 #define BAR_FILL 0x10
-#ifndef WAVEFORM_MODE_DU
-#define WAVEFORM_MODE_DU 1
+#ifndef WAVEFORM_MODE_A2
+#define WAVEFORM_MODE_A2 6
 #endif
+#ifndef WAVEFORM_MODE_GC16
+#define WAVEFORM_MODE_GC16 2
+#endif
+
+struct display;
+static void display_bar_pixels(struct display *d, int filled);
 
 static int kmsg_fd = -1;
 static int log_fd = -1;
@@ -156,7 +162,7 @@ static int display_open(struct display *d, const char *dev)
 	return 0;
 }
 
-static int display_show(struct display *d, const char *path)
+static int display_show(struct display *d, const char *path, int bar_cells)
 {
 	const size_t need = (size_t)SCREEN_W * SCREEN_H;
 	unsigned char *raw;
@@ -205,6 +211,8 @@ static int display_show(struct display *d, const char *path)
 			memset(dst + SCREEN_W, 0xff, d->f.line_length - SCREEN_W);
 	}
 	free(raw);
+	if (bar_cells >= 0)
+		display_bar_pixels(d, bar_cells);
 
 	struct mxcfb_update_data u;
 	struct mxcfb_update_marker_data m;
@@ -264,7 +272,7 @@ static void display_fill_rect(struct display *d, int x, int y, int w, int h,
 }
 
 static int display_update_rect(struct display *d, int x, int y, int w, int h,
-			       int partial)
+			       int waveform, int update_mode)
 {
 	struct mxcfb_update_data u;
 	struct mxcfb_update_marker_data m;
@@ -274,10 +282,8 @@ static int display_update_rect(struct display *d, int x, int y, int w, int h,
 	u.update_region.top = (unsigned int)y;
 	u.update_region.width = (unsigned int)w;
 	u.update_region.height = (unsigned int)h;
-	/* The countdown bar uses the fast DU waveform so each step finishes in
-	 * well under a frame interval; AUTO can select a slow GC waveform. */
-	u.waveform_mode = partial ? WAVEFORM_MODE_DU : WAVEFORM_MODE_AUTO;
-	u.update_mode = partial ? UPDATE_MODE_PARTIAL : UPDATE_MODE_FULL;
+	u.waveform_mode = waveform;
+	u.update_mode = update_mode;
 	u.update_marker = ++d->marker;
 	u.temp = TEMP_USE_AMBIENT;
 	if (ioctl(d->fd, MXCFB_SEND_UPDATE, &u) < 0)
@@ -290,8 +296,18 @@ static int display_update_rect(struct display *d, int x, int y, int w, int h,
 	return 0;
 }
 
-/* Draw the remaining-time segmented bar over the blank strip at the bottom. */
-static int display_countdown_bar(struct display *d, int filled)
+/* Draw one countdown cell: black outline, black interior when filled. */
+static void display_bar_cell(struct display *d, int i, int filled)
+{
+	int x = BAR_X + i * (BAR_CELL_W + BAR_GAP);
+
+	display_fill_rect(d, x, BAR_Y, BAR_CELL_W, BAR_CELL_H, BAR_OUTLINE);
+	display_fill_rect(d, x + 2, BAR_Y + 2, BAR_CELL_W - 4,
+			  BAR_CELL_H - 4, filled ? BAR_FILL : MENU_BG);
+}
+
+/* Paint all 10 cells into the framebuffer before the initial full update. */
+static void display_bar_pixels(struct display *d, int filled)
 {
 	int total_w = BAR_CELLS * BAR_CELL_W + (BAR_CELLS - 1) * BAR_GAP;
 
@@ -301,17 +317,29 @@ static int display_countdown_bar(struct display *d, int filled)
 		filled = BAR_CELLS;
 	display_fill_rect(d, BAR_X - 4, BAR_Y - 4, total_w + 8,
 			  BAR_CELL_H + 8, MENU_BG);
-	for (int i = 0; i < BAR_CELLS; i++) {
-		int x = BAR_X + i * (BAR_CELL_W + BAR_GAP);
+	for (int i = 0; i < BAR_CELLS; i++)
+		display_bar_cell(d, i, i < filled);
+}
 
-		display_fill_rect(d, x, BAR_Y, BAR_CELL_W, BAR_CELL_H,
-				  BAR_OUTLINE);
-		display_fill_rect(d, x + 2, BAR_Y + 2, BAR_CELL_W - 4,
-				  BAR_CELL_H - 4,
-				  i < filled ? BAR_FILL : MENU_BG);
-	}
-	return display_update_rect(d, BAR_X - 4, BAR_Y - 4, total_w + 8,
-				   BAR_CELL_H + 8, 1);
+/* Clear cells [first, last] after the initial full GC16 frame and send one
+ * fast A2 partial update for the changed cells. */
+static int display_bar_clear_range(struct display *d, int first, int last)
+{
+	int x0, x1;
+
+	if (first < 0)
+		first = 0;
+	if (last >= BAR_CELLS)
+		last = BAR_CELLS - 1;
+	if (first > last)
+		return 0;
+	for (int i = first; i <= last; i++)
+		display_bar_cell(d, i, 0);
+	x0 = BAR_X + first * (BAR_CELL_W + BAR_GAP);
+	x1 = BAR_X + last * (BAR_CELL_W + BAR_GAP) + BAR_CELL_W;
+	return display_update_rect(d, x0 - 2, BAR_Y - 2, x1 - x0 + 4,
+				   BAR_CELL_H + 4, WAVEFORM_MODE_A2,
+				   UPDATE_MODE_PARTIAL);
 }
 
 static int read_last_choice(const char *path, char *raw, size_t rawsz)
@@ -464,7 +492,7 @@ int main(int argc, char **argv)
 		return 2;
 	const char *first_img = highlight == BOOT_CHOICE_KINDLEOS ?
 		img_kindleos : img_android;
-	if (display_show(&disp, first_img) < 0) {
+	if (display_show(&disp, first_img, timeout_ms > 0 ? BAR_CELLS : -1) < 0) {
 		display_close(&disp);
 		return 2;
 	}
@@ -486,7 +514,7 @@ int main(int argc, char **argv)
 	long long deadline = now_ms() + timeout_ms;
 	long long start = now_ms();
 	int show_bar = timeout_ms > 0;
-	int last_cells = -1;
+	int last_cells = timeout_ms > 0 ? BAR_CELLS : 0;
 	enum boot_choice choice = BOOT_CHOICE_NONE;
 	int by_touch = 0;
 	while (now_ms() < deadline) {
@@ -498,12 +526,16 @@ int main(int argc, char **argv)
 			if (remain > 0)
 				cells = (int)((remain * BAR_CELLS +
 					       timeout_ms - 1) / timeout_ms);
-			if (cells != last_cells && remain > 20) {
-				if (display_countdown_bar(&disp, cells) < 0) {
-					sel_log("bar: partial update failed: %s; disabling bar",
+			if (cells < last_cells && remain > 20) {
+				if (display_bar_clear_range(&disp, cells,
+							    last_cells - 1) < 0) {
+					sel_log("bar: update failed: %s; disabling bar",
 						strerror(errno));
 					show_bar = 0;
+				} else {
+					last_cells = cells;
 				}
+			} else if (cells > last_cells) {
 				last_cells = cells;
 			}
 		}
@@ -573,7 +605,7 @@ int main(int argc, char **argv)
 	if (choice != highlight) {
 		const char *img = choice == BOOT_CHOICE_KINDLEOS ?
 			img_kindleos : img_android;
-		if (display_show(&disp, img) < 0)
+		if (display_show(&disp, img, -1) < 0)
 			sel_log("selection image %s failed (continuing with %s)",
 				img, choice_name(choice));
 	}

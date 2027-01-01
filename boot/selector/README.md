@@ -130,10 +130,10 @@ gcc -O2 -Wall -Wextra -Werror -I. bootmenu_logic.c tests/test_bootmenu.c \
 helper; it covers valid/corrupt/old markers, kernel-ID mismatches, swap
 size/header failures, path traversal/duplicate keys and the KindleOS choice
 branch. The boot menu also draws a brightness-style 10-cell segmented
-remaining-time bar over the blank strip above the separator (one cell per
-0.5 s, black outlined/filled cells, fast DU partial EPDC updates); if a
-partial update fails it logs the error and continues with the static menu
-image. `check-config.py` and `check-overlap.py` are build-time assertions,
+remaining-time bar over the blank strip above the separator: all ten filled
+cells are painted into the initial full-screen GC16 update, then one cell is
+cleared every 0.5 s with a small fast A2 partial update; if an update fails it
+logs the error and continues with the static menu image. `check-config.py` and `check-overlap.py` are build-time assertions,
 not unit tests. Device tests require the owner's hardware, rootfs and firmware;
 keep test-only init variants out of the production rootfs.
 

@@ -81,9 +81,10 @@ selector uImage cannot be loaded.
 - A new contact selects on the first frame with coordinates, including the
   already highlighted item; moving an existing contact does not select again.
 - A brightness-style 10-cell segmented bar below the "5초 후 자동 부팅" line
-  shows the remaining five seconds (one cell per 0.5 s, black outlined/filled
-  cells) using fast DU partial EPDC updates; a partial-update error is logged
-  and the menu continues with the static image.
+  shows the remaining five seconds: ten filled cells are part of the initial
+  full-screen GC16 update, then one cell becomes an outlined empty cell every
+  0.5 s via a small fast A2 partial update; an update error is logged and the
+  menu continues with the static image.
 - The choice is written atomically to `/tmp/boot-choice`; a menu error exits
   nonzero and init takes the KindleOS fallback path.
 
@@ -171,9 +172,9 @@ hash, Android 17 boot and Wi-Fi SSH connectivity.
 
 ### Hibernation verification (2027-01-02)
 
-Final selector `957bccd7ca7b52c671d3946d32e83119d0e9d2e3c58cb696fca48f58431a8924`
-(13,822,161 bytes) and rootfs
-`61794be703f2ece07479a4f8fab690d33edf43416c6de6d2a4db75ca13ae95ca` were
+Final selector `290284b8197a2dfa46505863d0276a9a20d8e5b2c5886b0cb4f6be75df8bb494`
+(13,822,257 bytes) and rootfs
+`92b0ae2a6f26a0b805db8ede78bab796a2edc809a14cb97a253319f35f65fe37` were
 rebuilt from two different clean work paths with identical hashes. The host
 menu and hibernation tests, the 57-symbol config gate, Stage A one-shot and
 Stage C final boot all passed; VCOM remained `0x64=0x1c`, `0xb4=0x01`.
