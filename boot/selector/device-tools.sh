@@ -14,6 +14,7 @@
 #   device-tools.sh verify-env --boot1-dev DEV ENV_BIN [--expected-sha256 SHA]
 #   device-tools.sh restore-boot1 --boot1-dev DEV BOOT1_BACKUP [--expected-sha256 SHA]
 #   device-tools.sh restore-diag --user-dev DEV DIAG_SLOT_BACKUP [--expected-sha256 SHA]
+#   device-tools.sh discard-hib --dir MOUNTED_USER_STORE_DIR
 set -eu
 
 DIAG_SECTOR=29192     # 0xE41000 / 512
@@ -34,6 +35,7 @@ usage:
   device-tools.sh verify-env --boot1-dev DEV ENV_BIN [--expected-sha256 SHA]
   device-tools.sh restore-boot1 --boot1-dev DEV BOOT1_BACKUP [--expected-sha256 SHA]
   device-tools.sh restore-diag --user-dev DEV DIAG_SLOT_BACKUP [--expected-sha256 SHA]
+  device-tools.sh discard-hib --dir MOUNTED_USER_STORE_DIR
 EOF
 	exit 2
 }
@@ -220,6 +222,22 @@ restore-diag)
 		sha256sum | awk '{print $1}')
 	[ "$got" = "$want" ] || die "diag readback $got != $want"
 	echo "restore-diag OK sha256=$got bytes=$DIAG_BYTES"
+	;;
+
+discard-hib)
+	dir=
+	while [ $# -gt 0 ]; do
+		case "$1" in
+		--dir) [ $# -ge 2 ] || usage; dir=$2; shift 2 ;;
+		*) usage ;;
+		esac
+	done
+	[ -n "$dir" ] || usage
+	[ -d "$dir" ] || die "$dir is not a directory (mount the user store first)"
+	rm -f "$dir/hib-state" "$dir/hib-state.tmp" "$dir/hib.swap" \
+		"$dir/hib-status.log" "$dir/wifi-recover.log"
+	sync
+	echo "discard-hib OK in $dir (hib-state, hib-state.tmp, hib.swap, hib-status.log, wifi-recover.log removed)"
 	;;
 
 *)

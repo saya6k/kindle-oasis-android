@@ -50,17 +50,22 @@ selector uImage cannot be loaded.
    embedded initramfs. Early in `/init`, before EPDC, Wi-Fi or the menu, it
    writes `bootmode=diags` into the IDME temp area as an emergency arm.
 2. If bootmenu succeeds, the choice is saved to `/kus/boot-last` on the user
-   store FAT and the temporary update is cleared on the Android path.
-3. On the Android 17 path, the existing preinit brings up EPDC, Wi-Fi (when the
-   local rootfs has credentials) and SSH, maps `system.img`, `vendor.img` and
-   `data.img`, and hands over to Android init in the same kernel boot. It uses
-   the public `/kus/android17` layout and falls back to `/kus/android11` when
-   that directory is absent.
-4. Choosing stock KindleOS keeps the IDME temp arm at `diags` and reboots with
-   `reboot(2)`. U-Boot consumes the temp block, runs `bootcmd_diags` (`idme
-   bootmode main; bootm 0x41000`) and starts the stock kernel.
+   store FAT. For Android 17 (or a timeout on an Android 17 highlight) init
+   also validates the optional hibernation marker/image, resumes it when valid,
+   or clears the marker and clears the temporary update before the cold Android
+   path. Selecting KindleOS discards any hibernation marker/swap file.
+3. On the cold Android 17 path, the existing preinit brings up EPDC, Wi-Fi
+   (when the local rootfs has credentials) and SSH, maps `system.img`,
+   `vendor.img` and `data.img`, and hands over to Android init in the same
+   kernel boot. It uses the public `/kus/android17` layout and falls back to
+   `/kus/android11` when that directory is absent.
+4. Choosing stock KindleOS keeps (or re-arms) the IDME temp arm at `diags` and
+   reboots with `reboot(2)`. U-Boot consumes the temp block, runs
+   `bootcmd_diags` (`idme bootmode main; bootm 0x41000`) and starts the stock
+   kernel.
 5. If the menu or display fails, init keeps the early arm and reboots through
-   `bootcmd_diags` back to stock KindleOS.
+   `bootcmd_diags` back to stock KindleOS; it also discards any hibernation
+   state on the user store.
 
 ### Selector menu behaviour
 
@@ -75,6 +80,10 @@ selector uImage cannot be loaded.
   so a stale contact cannot choose the wrong OS.
 - A new contact selects on the first frame with coordinates, including the
   already highlighted item; moving an existing contact does not select again.
+- A brightness-style 10-cell segmented bar below the "5초 후 자동 부팅" line
+  shows the remaining five seconds (one cell per 0.5 s, black outlined/filled
+  cells) using fast DU partial EPDC updates; a partial-update error is logged
+  and the menu continues with the static image.
 - The choice is written atomically to `/tmp/boot-choice`; a menu error exits
   nonzero and init takes the KindleOS fallback path.
 
@@ -91,6 +100,43 @@ only the two boot commands.
 | A | `run bootcmd_FB; bootm 0x41000` | `run bootcmd_FB; idme bootmode main; bootm 0xE41000` | one-shot selector test; normal boot stays stock |
 | B | `run bootcmd_FB; bootm 0x41000` | `run bootcmd_FB; idme bootmode main; bootm 0x41000` | verify diag branch restores bootmode and boots stock |
 | C | `run bootcmd_FB; bootm 0xE41000; bootm 0x41000` | `run bootcmd_FB; idme bootmode main; bootm 0x41000` | final selector-first boot |
+
+### Hibernation resume (swsusp)
+
+The selector menu is still shown when returning from hibernation. Android 17
+(selection or five-second timeout) checks `/kus/hib-state` on the user store
+FAT; KindleOS selection removes the marker and `hib.swap` and boots stock.
+
+- `hib-state` is a small `key=value` marker (`version=1`, `os=android17`,
+  `kernel_id=<uname -r>|<uname -v>`, `swap_path=hib.swap`,
+  `swap_bytes=268435456`, `generation`, `state=armed`) written atomically.
+- `hib.swap` is a 256 MiB FAT file. The build config and cmdline require
+  `CONFIG_HIBERNATION`, `CONFIG_SWAP`, `CONFIG_HIBERNATION_COMP_LZO`,
+  `CONFIG_CRYPTO_LZO`, `CONFIG_PM_WAKELOCKS`, `hibernate=nocompress` and
+  `imx2_wdt.timeout=128`.
+- On a valid marker the selector checks the exact kernel ID, swap file size and
+  swsusp header (`S1SUSPEND` magic and original `SWAPSPACE2` signature), clears
+  the IDME temp area, maps the swap file with `hibmap` as a dm-linear device
+  over `/dev/mmcblk1p4` (never a loop device), removes the marker, unmounts the
+  FAT, brings up the Wi-Fi firmware/network before restoring memory, and writes
+  the dm device to `/sys/power/resume`. The Wi-Fi step keeps the restored
+  Android driver's hardware state live so SSH remains reachable after resume.
+- A successful resume returns into the restored Android task, which removes
+  the dm mapping, swap file and wake lock, runs `hib-refresh` for a full EPDC
+  update so the restored framebuffer replaces the selector menu on the panel,
+  and runs `wifi-recover` to power-cycle the `2198000.mmc` SDIO host
+  (sdhci-esdhc-imx), reset Android Wi-Fi and bring back network/SSH (falling
+  back to preinit wpa_supplicant if Android does not reconnect). A failed
+  resume returns to selector init, which
+  removes the mapping, discards marker/swap and continues a normal cold
+  Android boot. Invalid markers, kernel mismatches, missing files and bad
+  headers are rejected the same way.
+- Root test helper (selector/Android initramfs shell, e.g. Wi-Fi SSH):
+  `/bin/duet-hib hibernate shutdown|reboot` and `/bin/duet-hib discard`.
+  Logs go to `/tmp/duet-hib.log` and `/dev/kmsg` with `SEL: HIB:` markers.
+  Never copy `hib.swap` (memory contents) or device logs off the device. Use
+  `device-tools.sh discard-hib --dir <mounted user store>` from stock KindleOS
+  for manual cleanup.
 
 ## Safety gates and verification results
 
@@ -122,6 +168,33 @@ Stage A boot, the return to KindleOS, and the final Stage C boot; selecting
 KindleOS through `boot-last=kindleos` was also verified. Each step confirmed
 the original `boot0` hash, zero IDME temp area, matching `boot1` environment
 hash, Android 17 boot and Wi-Fi SSH connectivity.
+
+### Hibernation verification (2027-01-02)
+
+Final selector `957bccd7ca7b52c671d3946d32e83119d0e9d2e3c58cb696fca48f58431a8924`
+(13,822,161 bytes) and rootfs
+`61794be703f2ece07479a4f8fab690d33edf43416c6de6d2a4db75ca13ae95ca` were
+rebuilt from two different clean work paths with identical hashes. The host
+menu and hibernation tests, the 57-symbol config gate, Stage A one-shot and
+Stage C final boot all passed; VCOM remained `0x64=0x1c`, `0xb4=0x01`.
+
+| Check | Result |
+|---|---|
+| marker/header validation, kernel-ID mismatch, old/corrupt marker, swap size/header errors, KindleOS choice | host tests passed (`tests/test_bootmenu.c`, `tests/test_hib.sh`) |
+| Stage A one-shot final image | Android 17 booted; boot0 original, env-A, IDME temp zero, boot-last `android17` |
+| Stage C final state | env-C, diag/slot hash match, boot0 original, IDME temp zero |
+| hibernation resume (`duet-hib hibernate reboot`) | restored proof file survived; selector mapped `hib.swap` via dm-linear, cleared marker/FAT, resumed; helper removed dm mapping/swap/marker, refreshed EPDC, power-cycled `2198000.mmc` and reconnected Android Wi-Fi to the configured network; SSH recovered; boot hashes unchanged |
+| resume performance/state | CPU 996 MHz, governor ondemand, busfreq enabled; restored Android responsive (user-confirmed) |
+| KindleOS selection with armed image | menu chose KindleOS, discarded marker/swap, booted stock (`bootmode main`, temp zero); next Android boot was cold (no proof file) |
+| resume failure fallback | on-device forced failure logged the kernel error, removed dm mapping, discarded marker/swap and cold-booted Android without a boot loop |
+| real `hibernate shutdown` + power button | device powered off, powered on, selector menu 5 s -> resume restored proof; Android Wi-Fi/SSH recovered with the same hashes |
+
+The hibernation image read takes about 0.26 s for ~192 MB; the visible delay
+after resume is mostly EPDC refresh (~1 s), Wi-Fi host reset/Android reconnect
+(~10-24 s), and the pre-existing selector direct-boot wall-clock delay. The
+256 MiB `hib.swap` and `hib-state` marker are removed after resume/discard and
+were absent in the final state; `boot-last=android17` and the original
+`/mnt/us/duet-boot-backup` manifest were also re-verified.
 
 ## Reproducing the dual boot from the public tree
 
@@ -167,7 +240,19 @@ selector/Android 6.12 initramfs uses `/dev/mmcblk1`, `/dev/mmcblk1boot0`,
    automatically, `boot-last=android17`, the IDME temp area is zero, and the
    original `boot0` hash is unchanged. To validate the KindleOS selection
    path, set `boot-last` to `kindleos` and reboot through `bootcmd_diags`.
-5. **Restore:**
+5. **Hibernation resume (optional, Stage C):**
+   From the selector/Android root shell run `/bin/duet-hib hibernate reboot`
+   (automated test; the device reboots and the selector resumes the saved
+   Android state) or `/bin/duet-hib hibernate shutdown` for the real
+   power-off flow followed by a power-on. Confirm the selector log shows
+   `SEL: HIB: resuming`, the restored task cleans up, `/kus/hib.swap` and
+   `/kus/hib-state` are gone, the IDME temp area is zero and the original
+   `boot0`/`boot1` hashes still match. Selecting KindleOS on a valid marker
+   must discard the state and cold-boot stock; the next Android boot must be a
+   cold boot. On a failed/corrupt image the selector must log the rejection,
+   clean up and cold-boot Android. Free FAT space must be at least 256 MiB
+   before creating `hib.swap`.
+6. **Restore:**
    ```sh
    sh device-tools.sh restore-boot1 --boot1-dev /dev/mmcblk0boot1 boot1.bin
    sh device-tools.sh restore-diag --user-dev /dev/mmcblk0 diag-slot.bin
@@ -183,8 +268,11 @@ selector/Android 6.12 initramfs uses `/dev/mmcblk1`, `/dev/mmcblk1boot0`,
 | uImage load or CRC failure | U-Boot runs the next `bootm 0x41000` and boots stock KindleOS |
 | menu, display or touch failure after `/init` | early IDME arm stays set; reboot enters `bootcmd_diags` and stock KindleOS |
 | Android boot failure | reset returns to the selector; choose KindleOS or let the timer expire |
-| KindleOS selection | `bootcmd_diags` resets bootmode to `main`, so the next power-on shows the selector again |
+| KindleOS selection | `bootcmd_diags` resets bootmode to `main`, so the next power-on shows the selector again; any hibernation marker/swap file is discarded |
 | `boot-last` missing or corrupt | defaults to Android 17 and is rewritten on the next menu completion |
+| hibernation marker corrupt / kernel mismatch / swap missing / bad header | marker and swap file are discarded, selector falls through to a normal cold Android boot |
+| hibernation resume fails after validation | selector removes the dm mapping, discards marker/swap and cold-boots Android; no boot loop |
+| hibernation image created by another kernel | rejected by the `kernel_id` check and discarded |
 | selector kernel hang before `/init` | no early arm and no SSH; only physical boot-area recovery can help |
 
 Keep backups on the device's user store and in a private copy off the device.
@@ -200,6 +288,8 @@ not contain and must not receive:
   credentials, SSH host keys or authorized keys;
 - `boot0`, `boot1`, raw user backups, the previous diag slot, generated
   initramfs/rootfs archives or built uImage files;
+- hibernation `hib.swap` images (they contain device memory), `hib-state`
+  markers, `duet-hib.log` or saved memory images of any kind;
 - device serial numbers, MAC addresses, private network names or addresses,
   or copies of a user's Android `system.img`, `vendor.img` or `data.img`.
 
@@ -232,6 +322,8 @@ v17.0.0 release has no such credentials.
    did not change it. The cause is still unknown.
 
 6. **A direct boot misses the EPDC VCOM calibration.** The old handoff path inherits the PMIC VCOM voltage that KindleOS programmed, but booting the selector directly from U-Boot leaves the PMIC VCOM code at 0 and the panel looks faded. Selector init must read the BYOD `/etc/epdc-vcom` (the stock KindleOS `max77696-vcom` regulator microvolts divided by 9985, 0..511) and program EPDVCOM (0x64) and EPDVCOMR (0xb4 bit 0). This value is device-specific and is not part of the public tree.
+7. **Hibernation needs the matching kernel and a dm-linear swap mapping.** The marker stores the selector kernel's release+version; an image written under another kernel (for example an Android boot started through the stock handoff launcher) is rejected. The FAT swap file must be mapped with dm-linear over the raw user partition, not a loop device, and the FAT must be unmounted before `/sys/power/resume` runs. The selector keeps `hibernate=nocompress` and `imx2_wdt.timeout=128` in the forced cmdline so the write and resume kernels match and the watchdog cannot reset during a long resume.
+8. **Do not read the FAT swap file to measure it.** Busybox `wc -c < hib.swap` reads the whole 256 MiB file into the page cache; on a fresh resume boot that leaves too little free memory and `swsusp` image loading fails with `-ENOMEM`. The helpers use `stat -c %s` instead. Also initialize Wi-Fi hardware/firmware before `/sys/power/resume` and request a full EPDC update after resume, otherwise the restored Android can run while the panel still shows the menu and SSH is unreachable.
 
 ## Open items
 
@@ -242,8 +334,10 @@ v17.0.0 release has no such credentials.
   timeout and corrupt `boot-last` paths.
 - Keep the Stage A one-shot rule for every selector kernel or initramfs
   change; never overwrite the selector slot directly while Stage C is active.
-- Decide whether hibernation resume should be detected before showing the
-  menu; it is not part of this implementation.
+- Hibernation restart is currently a root-shell helper (`duet-hib`), not an
+  Android power-menu action or system service; add an Android-side trigger
+  and post-resume cleanup service as a separate feature. The 256 MiB FAT
+  swap file also needs enough free space and is deleted after resume/discard.
 - If this becomes a supported installation path, design BYOD discovery and an
   image-distribution flow separately instead of embedding device data.
 
@@ -258,7 +352,8 @@ public Android 17 launcher build. Reproduce the backups and gates before
 changing anything on a device.
 
 `build-selector.sh` is reproducible by default with `SOURCE_DATE_EPOCH=0`,
-`KBUILD_BUILD_USER=builder` and `KBUILD_BUILD_HOST=kindle-oasis-build`:
+`KBUILD_BUILD_USER=builder`, `KBUILD_BUILD_HOST=kindle-oasis-build` and
+`KBUILD_BUILD_VERSION=1`:
 rootfs mtimes are normalized before `cpio --reproducible`,
 `CONFIG_INITRAMFS_SOURCE` is relative to the output directory, and mkimage
 receives the fixed epoch. Two fresh builds in different workspace paths with

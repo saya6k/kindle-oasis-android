@@ -23,12 +23,17 @@ gcc --version | head -1
 gcc -O2 -Wall -Wextra -Werror -I. bootmenu_logic.c tests/test_bootmenu.c \
 	-o tests/test_bootmenu
 ./tests/test_bootmenu
+gcc -O2 -Wall -Wextra -Werror hibmap.c -o tests/hibmap
+sh tests/test_hib.sh
 
 # ARM static: selector-only (glibc)
 "$GCC" -static -Os -Wall -Wextra -Werror -idirafter "$KHDR" \
 	bootmenu.c bootmenu_logic.c -o build/bootmenu
 "$GCC" -static -Os -Wall -Wextra -Werror selector-reboot.c \
 	-o build/selector-reboot
+"$GCC" -static -Os -Wall -Wextra -Werror hibmap.c -o build/hibmap
+"$GCC" -static -Os -Wall -Wextra -Werror -idirafter "$KHDR" \
+	hib-refresh.c -o build/hib-refresh
 
 # ARM static: must also run on stock KindleOS 3.0.35 (musl)
 "$MUSL" -static -Os -Wall -Wextra -Werror idme-tools.c \
@@ -37,4 +42,4 @@ cp build/idme-set-bootmode build/idme-clear-update
 
 ls -la build
 sha256sum build/bootmenu build/idme-set-bootmode build/idme-clear-update \
-	build/selector-reboot
+	build/selector-reboot build/hibmap build/hib-refresh

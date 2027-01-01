@@ -17,6 +17,7 @@ k init started
 mount -t debugfs debugfs /sys/kernel/debug 2>/dev/null
 U=/dev/mmcblk1p4
 BASE=8192
+. /hib-lib.sh
 
 # >>> SELECTOR_EARLY_ARM
 # ---- Early fallback arm -------------------------------------------------
@@ -160,8 +161,11 @@ mount_fat() {
 
 umount_fat() {
 	sync
-	umount /kus 2>/dev/null
-	losetup -d /dev/loop7 2>/dev/null
+	if umount /kus 2>/dev/null; then
+		losetup -d /dev/loop7 2>/dev/null
+		return 0
+	fi
+	return 1
 }
 
 write_boot_last() {
@@ -185,9 +189,33 @@ write_boot_last() {
 	return 1
 }
 
+# Remove Android hibernation marker/swap while /kus is mounted rw.
+hib_discard_mounted() {
+	rm -f /kus/hib-state /kus/hib-state.tmp /kus/hib.swap
+	sync
+}
+
+# Best-effort discard when /kus may not be mounted (fallback paths).
+hib_discard_all() {
+	if grep -q ' /kus ' /proc/mounts; then
+		hib_discard_mounted
+		umount_fat || true
+		return 0
+	fi
+	if [ -b "$U" ] && mount_fat rw > /tmp/fat-hib.log 2>&1; then
+		hib_discard_mounted
+		umount_fat || true
+		return 0
+	fi
+	return 1
+}
+
 # >>> SELECTOR_FALLBACK
 fallback_kindleos() {
 	k "FALLBACK KindleOS: $*"
+	if [ -b "$U" ] && hib_discard_all; then
+		k "HIB: discarded hibernation state on fallback"
+	fi
 	/bin/idme-set-bootmode diags > /tmp/idme-fb.log 2>&1
 	k "fallback arm diags: $(tr '\n' ' ' < /tmp/idme-fb.log 2>/dev/null)"
 	echo 0 > /proc/sys/kernel/printk 2>/dev/null
@@ -203,7 +231,7 @@ fallback_kindleos() {
 # Optional Wi-Fi SSH recovery: the rootfs must provide wpa_supplicant,
 # wpa_cli, dropbear and the owner's /etc/wpa.conf and authorized keys. None of
 # those credentials are part of the public repository.
-wifi_ssh_setup() {
+wifi_hw_setup() {
 # Wi-Fi: BCM4343W through brcmfmac on USDHC3. The firmware and NVRAM are the
 # Kindle's own firmware in /firmware/image/brcm (BYOD).
 FW=/firmware/image/brcm; NV=/tmp/nvram.txt
@@ -232,9 +260,17 @@ while [ $t -lt 400 ] && [ ! -e /sys/class/net/wlan0 ]; do
 done
 k "WIFI: after ${t}00ms net=$(ls /sys/class/net | tr '\n' ' ') mmc=$(ls /sys/bus/mmc/devices 2>&1 | tr '\n' ' ') sdio=$(cat /sys/bus/sdio/devices/*/vendor /sys/bus/sdio/devices/*/device 2>/dev/null | tr '\n' ' ')"
 dmesg | grep -iE "brcmf|mmc[0-9]|sdio|pwrseq|usdhc|2198000" | tail -25 | while read -r l; do k "WIFI dm: $l"; done
+}
+
+wifi_ssh_setup() {
+wifi_hw_setup
+connected=
 if [ -e /sys/class/net/wlan0 ]; then
 	[ -z "$MAC" ] || ip link set wlan0 address $MAC
 	ip link set wlan0 up
+	if [ ! -s /etc/wpa.conf ] || [ ! -x /usr/bin/wpa_supplicant ]; then
+		k "WIFI: /etc/wpa.conf or wpa_supplicant missing; skipping association"
+	else
 	/usr/bin/wpa_supplicant -B -P /tmp/wpa.pid -i wlan0 -D nl80211 -c /etc/wpa.conf > /tmp/wpa.log 2>&1
 	n=0; st=
 	while [ $n -lt 30 ]; do
@@ -254,6 +290,7 @@ if [ -e /sys/class/net/wlan0 ]; then
 		sleep 3
 		k "SSH: dropbear pid=$(cat /tmp/dropbear.pid 2>/dev/null) listen=$(netstat -ltn 2>/dev/null | grep -c ':22 ') $(tail -c 300 /tmp/dropbear.log | tr '\n' ' ')"
 		connected=1
+	fi
 	fi
 fi
 k "MEM: $(grep -E 'MemTotal|MemFree' /proc/meminfo | tr -s ' ' | tr '\n' ' ')"
@@ -289,13 +326,21 @@ fi
 k "bootmenu rc=$bm_rc choice=$choice"
 if [ -n "$fat_ok" ]; then
 	write_boot_last "$choice"
-	umount_fat
 else
 	k "skip boot-last write (FAT not mounted)"
 fi
 
 # >>> SELECTOR_KINDLEOS
 if [ "$choice" = kindleos ]; then
+	if [ -n "$fat_ok" ]; then
+		if [ -e /kus/hib-state ] || [ -e /kus/hib-state.tmp ] || [ -e /kus/hib.swap ]; then
+			hib_discard_mounted
+			k "HIB: discarded hibernation state (KindleOS selected)"
+		fi
+		umount_fat
+	elif [ -b "$U" ] && hib_discard_all; then
+		k "HIB: discarded hibernation state (KindleOS selected)"
+	fi
 	k "KindleOS selected: ensure IDME diags temp, then reboot"
 	/bin/idme-set-bootmode diags > /tmp/idme-kind.log 2>&1
 	k "idme diags: $(tr '\n' ' ' < /tmp/idme-kind.log 2>/dev/null)"
@@ -308,11 +353,101 @@ fi
 # <<< SELECTOR_KINDLEOS
 
 # ---- Android 17 path ---------------------------------------------------
+idme_done=
+hib_ready=
+HIB_DM=
+wifi_done=
+if [ -n "$fat_ok" ]; then
+	if [ -e /kus/hib-state ]; then
+		kid=$(hib_kernel_id)
+		if hib_evaluate android17 /kus/hib-state "$kid" /kus; then
+			k "HIB: valid marker kernel_id=$HIB_KERNEL_ID swap=$HIB_SWAP_PATH bytes=$HIB_SWAP_BYTES generation=$HIB_GENERATION image=$HIB_IMAGE_INFO"
+			if /bin/idme-clear-update > /tmp/idme-clear.log 2>&1; then
+				idme_done=1
+				k "early fallback cleared: $(tr '\n' ' ' < /tmp/idme-clear.log)"
+				if HIB_DM=$(/bin/hibmap map "$HIB_SWAP_FILE" "$U" "$BASE" selector-hib 2>/tmp/hibmap.err); then
+					k "HIB: mapped swap -> $HIB_DM $(cat /tmp/hibmap.err 2>/dev/null | tr '\n' ' ')"
+					if rm -f /kus/hib-state 2>/tmp/hib-rm.err && sync && [ ! -e /kus/hib-state ]; then
+						if umount_fat; then
+							fat_ok=
+							hib_ready=1
+						else
+							k "HIB: FAT unmount failed; aborting resume"
+							/bin/hibmap remove "$HIB_DM" > /tmp/hibmap-rm.log 2>&1
+							HIB_DM=
+						fi
+					else
+						k "HIB: marker removal failed: $(cat /tmp/hib-rm.err 2>/dev/null | tr '\n' ' ')"
+						/bin/hibmap remove "$HIB_DM" > /tmp/hibmap-rm.log 2>&1
+						HIB_DM=
+					fi
+				else
+					k "HIB: dm-linear mapping failed: $(cat /tmp/hibmap.err 2>/dev/null | tr '\n' ' ')"
+					HIB_DM=
+				fi
+			else
+				k "early fallback clear FAILED before resume: $(tr '\n' ' ' < /tmp/idme-clear.log 2>/dev/null)"
+			fi
+			if [ -z "$hib_ready" ]; then
+				if grep -q ' /kus ' /proc/mounts; then
+					hib_discard_mounted
+					umount_fat || true
+				fi
+				fat_ok=
+			fi
+		else
+			k "HIB: invalid marker/image: $HIB_ERR; discarding"
+			hib_discard_mounted
+			umount_fat || true
+			fat_ok=
+		fi
+	elif [ -e /kus/hib.swap ] || [ -e /kus/hib-state.tmp ]; then
+		k "HIB: stale swap/temp without marker; discarding"
+		hib_discard_mounted
+		umount_fat || true
+		fat_ok=
+	else
+		umount_fat || true
+		fat_ok=
+	fi
+fi
+
+if [ -n "$hib_ready" ]; then
+	# Replace the expired countdown menu with the boot splash while the
+	# Wi-Fi firmware/association is brought up before restoring memory.
+	# Without this Wi-Fi step the restored Android driver has no live
+	# hardware/firmware state and SSH/Wi-Fi is unreachable after resume.
+	if /bin/epdc-splash /boot-splash.raw >/dev/null 2>&1; then
+		k "HIB: splash drawn before resume"
+	fi
+	k "HIB: preparing Wi-Fi before resume"
+	wifi_ssh_setup
+	wifi_done=1
+	sync
+	k "HIB: resuming from $HIB_DM (marker cleared, FAT unmounted)"
+	echo 0 > /sys/power/resume_offset 2>/dev/null
+	# If resume succeeds this write does not return here; the restored
+	# Android task continues and cleans the swap file up. If it returns,
+	# software_resume failed and we fall through to a cold Android boot.
+	echo "$HIB_DM" > /sys/power/resume 2>/tmp/hib-resume.err
+	k "HIB: resume attempt on $HIB_DM returned; falling through to cold boot"
+	/bin/hibmap remove "$HIB_DM" > /tmp/hibmap-rm.log 2>&1 ||
+		k "HIB: dm remove failed: $(cat /tmp/hibmap-rm.log 2>/dev/null | tr '\n' ' ')"
+	HIB_DM=
+	if [ -b "$U" ] && mount_fat rw > /tmp/fat-hib.log 2>&1; then
+		hib_discard_mounted
+		umount_fat || true
+	fi
+	fat_ok=
+fi
+
 # >>> SELECTOR_CLEAR
-if /bin/idme-clear-update > /tmp/idme-clear.log 2>&1; then
-	k "early fallback cleared: $(tr '\n' ' ' < /tmp/idme-clear.log)"
-else
-	k "early fallback clear FAILED: $(tr '\n' ' ' < /tmp/idme-clear.log 2>/dev/null)"
+if [ -z "$idme_done" ]; then
+	if /bin/idme-clear-update > /tmp/idme-clear.log 2>&1; then
+		k "early fallback cleared: $(tr '\n' ' ' < /tmp/idme-clear.log)"
+	else
+		k "early fallback clear FAILED: $(tr '\n' ' ' < /tmp/idme-clear.log 2>/dev/null)"
+	fi
 fi
 # <<< SELECTOR_CLEAR
 sync
@@ -321,7 +456,7 @@ sync
 ( epdc_splash ) &
 epdc_pid=$!
 
-wifi_ssh_setup
+[ -n "$wifi_done" ] || wifi_ssh_setup
 touch /tmp/epdc-stop
 wait $epdc_pid
 

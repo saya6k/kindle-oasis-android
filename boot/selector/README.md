@@ -18,7 +18,12 @@ recovery.
 
 | File | Purpose |
 |---|---|
-| `init.selector` | PID 1 in the selector initramfs: early IDME fallback arm, EPDC setup, menu, `boot-last`, KindleOS reboot path, Android 17 handoff |
+| `init.selector` | PID 1 in the selector initramfs: early IDME fallback arm, EPDC setup, menu, `boot-last`, KindleOS reboot path, hibernation validation/resume and Android 17 handoff |
+| `hib-lib.sh` | shared shell functions for the hibernation marker parser/writer, kernel ID and swap header checks |
+| `hibmap.c` | `hibmap`: dm-linear mapping of the FAT swap file for hibernation (no loop device) plus swap-header validation/removal |
+| `hib-refresh.c` | `hib-refresh`: requests a full EPDC update after resume so the restored framebuffer replaces the selector menu on the panel |
+| `wifi-recover.sh` | `wifi-recover`: power-cycles the `2198000.mmc` SDIO host after resume, resets Android Wi-Fi (or falls back to preinit wpa_supplicant) and saves a FAT recovery log |
+| `duet-hib.sh` | `duet-hib`: root/SSH test helper that creates the swap file/marker and triggers swsusp; cleans up, refreshes the EPDC and recovers Wi-Fi after resume or on failure |
 | `bootmenu.c`, `bootmenu_logic.c`, `bootmenu_logic.h` | static EPDC/framebuffer menu with evdev touch input and timeout |
 | `idme-tools.c` | `idme-set-bootmode` and `idme-clear-update` (also built for stock 3.0.35) |
 | `selector-reboot.c` | `reboot-now`, a minimal `reboot(2)` helper for initramfs PID 1 |
@@ -27,8 +32,8 @@ recovery.
 | `gen-menu-images.py` | generates the two 1072x1448 8-bit menu images (fonts are supplied locally) |
 | `make-waveform.py` | turns the stock panel waveform exports into the device-bound `waveform.duet.gz` envelope |
 | `build-tools.sh`, `build-selector.sh` | build tools and the selector rootfs/kernel/uImage in a prepared build tree |
-| `device-tools.sh` | on-device backup/write/verify/restore helpers (explicit device paths required) |
-| `tests/test_bootmenu.c` | host tests for choice parsing, touch hit testing, stale-touch handling and atomic choice writes |
+| `device-tools.sh` | on-device backup/write/verify/restore and hibernation-state discard helpers (explicit paths required) |
+| `tests/test_bootmenu.c`, `tests/test_hib.sh` | host tests for the menu logic and for hibernation marker/image validation |
 
 ## Local inputs that must not be committed
 
@@ -56,7 +61,9 @@ Create these next to the scripts or point the build variables at them:
   backups (never upload them);
 - a clean Linux 6.12.123 duet kernel tree with a matching `kernel.release`, an
   existing output config directory and the local Android command line file
-  (`CMDLINE_FILE`, default `$K612/a14dbg-entry/cmdline.txt`).
+  (`CMDLINE_FILE`, default `$K612/a14dbg-entry/cmdline.txt`). The command line
+  must include `hibernate=nocompress` and `imx2_wdt.timeout=128`; the build
+  rejects a file without them.
 
 `init.selector` uses `/kus/android17` for the image directory and falls back
 to `/kus/android11` when that directory is absent. Firmware is read from
@@ -76,17 +83,20 @@ python3 make-waveform.py --panel /tmp/panel-waveform \
 bash build-selector.sh
 ```
 
-`build-selector.sh` copies the tools and menu images into the local rootfs,
-checks that no test residue is present, creates the gzip initramfs, builds the
-kernel with a forced built-in cmdline, appends the DTB, wraps it in a legacy
-uImage at load/entry `0x82000000`, and runs the config/overlap gates. It also
+`build-selector.sh` copies the tools, hibernation helpers and menu images into
+the local rootfs, checks that no old test residue is present, creates the gzip
+initramfs, builds the kernel with a forced built-in cmdline, appends the DTB,
+wraps it in a legacy uImage at load/entry `0x82000000`, and runs the
+config/overlap gates. The config gate requires `HIBERNATION`,
+`HIBERNATION_SNAPSHOT_DEV`, `HIBERNATION_COMP_LZO`, `CRYPTO_LZO`, `SWAP` and
+`PM_WAKELOCKS`; the build also enforces the two command-line options above. It
 prints environment presets from `make-env.py`.
 
 The build is deterministic by default: `SOURCE_DATE_EPOCH=0`,
-`KBUILD_BUILD_USER=builder` and `KBUILD_BUILD_HOST=kindle-oasis-build` are
-exported (override them if needed), rootfs mtimes are normalized before
-`cpio --reproducible`, `CONFIG_INITRAMFS_SOURCE` is relative to the output
-directory, and mkimage receives the same epoch. Two fresh builds in different
+`KBUILD_BUILD_USER=builder`, `KBUILD_BUILD_HOST=kindle-oasis-build` and
+`KBUILD_BUILD_VERSION=1` are exported (override them if needed), rootfs mtimes
+are normalized before `cpio --reproducible`, `CONFIG_INITRAMFS_SOURCE` is
+relative to the output directory, and mkimage receives the same epoch. Two fresh builds in different
 workspace paths with the same private inputs and toolchain produced
 bit-identical `rootfs.cpio.gz` and `selector-uImage.bin` in verification.
 `build-tools.sh`, `gen-menu-images.py`, `make-waveform.py` and `make-env.py`
@@ -116,9 +126,79 @@ gcc -O2 -Wall -Wextra -Werror -I. bootmenu_logic.c tests/test_bootmenu.c \
 /tmp/test_bootmenu
 ```
 
-`check-config.py` and `check-overlap.py` are build-time assertions, not unit
-tests. Device tests require the owner's hardware, rootfs and firmware; keep
-test-only init variants out of the production rootfs.
+`build-tools.sh` runs `tests/test_hib.sh` after building the host `hibmap`
+helper; it covers valid/corrupt/old markers, kernel-ID mismatches, swap
+size/header failures, path traversal/duplicate keys and the KindleOS choice
+branch. The boot menu also draws a brightness-style 10-cell segmented
+remaining-time bar over the blank strip above the separator (one cell per
+0.5 s, black outlined/filled cells, fast DU partial EPDC updates); if a
+partial update fails it logs the error and continues with the static menu
+image. `check-config.py` and `check-overlap.py` are build-time assertions,
+not unit tests. Device tests require the owner's hardware, rootfs and firmware;
+keep test-only init variants out of the production rootfs.
+
+## Hibernation resume (swsusp)
+
+The selector supports resuming an Android 17 swsusp image from the user store.
+The menu is still shown on wake. Selecting Android 17 or letting the five-second
+timeout expire runs the resume path; selecting KindleOS discards the marker and
+swap file and boots stock KindleOS.
+
+The swap file is `hib.swap` at the root of the user store FAT (256 MiB by
+default; the FAT needs that much free space). It is mapped with `hibmap` as a
+dm-linear block device over the raw user partition, never through a loop
+device. Its size is checked with `stat -c %s`, never by reading the file (a
+full read fills the page cache and can make the resume load fail with
+`-ENOMEM`). The marker `hib-state` is written atomically (temp + rename + sync)
+with:
+
+```text
+version=1
+os=android17
+kernel_id=<uname -r>|<uname -v>
+swap_path=hib.swap
+swap_bytes=268435456
+generation=<timestamp>
+state=armed
+```
+
+`init.selector` validates the marker fields, the exact kernel ID (the selector
+and direct-boot Android kernel must be the same build), the file size and the
+swsusp header (`S1SUSPEND` plus the original `SWAPSPACE2` signature). On a valid
+image it clears the IDME fallback temp area, maps the swap file, removes the
+marker, unmounts the FAT, initializes the Wi-Fi firmware/network (so the
+restored Android driver has live hardware state and SSH remains reachable) and
+writes the dm device to `/sys/power/resume`. A successful resume never returns
+to selector init; the restored Android task continues after its original
+hibernation write, cleans up the mapping, swap file and wake lock, calls
+`hib-refresh` for one full EPDC update so the restored framebuffer replaces
+the selector menu on the panel, and runs `wifi-recover` to power-cycle the
+`2198000.mmc` SDIO host, provide the exact firmware names and reset Android
+Wi-Fi/SSH after the reboot (falling back to preinit wpa_supplicant if Android
+does not reconnect). If the resume call returns, selector init removes the
+mapping, discards the marker/swap file and falls through to a normal cold
+Android 17 boot. Any malformed marker, kernel mismatch, missing
+swap file or bad header is rejected the same way, so no stale image can cause
+a boot loop.
+
+The root test helper (run in the selector/Android initramfs root shell, for
+example over Wi-Fi SSH) is:
+
+```sh
+/bin/duet-hib hibernate shutdown   # default: write image then power off
+/bin/duet-hib hibernate reboot     # write image then reboot (automated test)
+/bin/duet-hib discard              # remove mapping, marker and swap file
+```
+
+It mounts the FAT on a free loop device only to create/read the swap file and
+write the marker, then unmounts it before formatting/activating the dm-linear
+device and entering hibernation. The helper writes its log to
+`/tmp/duet-hib.log` and kernel log lines prefixed `SEL: HIB:`; a copy is also
+saved as `hib-status.log` on the user store for diagnosing a resume that
+leaves SSH unreachable, and `discard-hib` removes it. The hibernation image
+contains the device's memory contents: never copy or commit `hib.swap`,
+`hib-state` or related logs off the device. Use `device-tools.sh discard-hib
+--dir <mounted user store>` from stock KindleOS if a manual cleanup is needed.
 
 ## Important limitations
 
@@ -136,6 +216,11 @@ test-only init variants out of the production rootfs.
 - The public rootfs has no Wi-Fi credentials or SSH keys. `init.selector` can
   use them only if you add your own to your local rootfs; otherwise the
   selector still boots Android 17/KindleOS but has no preinit Wi-Fi SSH path.
+- Hibernation resume is a test/root path, not an Android power-menu feature;
+  it requires free space on the user-store FAT for `hib.swap` and cannot resume
+  an image made by a different kernel build (for example an Android boot
+  started through the stock-kernel handoff launcher). Stock KindleOS
+  suspend-to-RAM is unchanged and does not go through the selector.
 
 ## Licence
 

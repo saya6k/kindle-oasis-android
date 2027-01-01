@@ -33,6 +33,9 @@ export SOURCE_DATE_EPOCH=${SOURCE_DATE_EPOCH:-0}
 export KBUILD_BUILD_TIMESTAMP=${KBUILD_BUILD_TIMESTAMP:-$(LC_ALL=C date -u -d "@$SOURCE_DATE_EPOCH")}
 export KBUILD_BUILD_USER=${KBUILD_BUILD_USER:-builder}
 export KBUILD_BUILD_HOST=${KBUILD_BUILD_HOST:-kindle-oasis-build}
+# Without this the kernel build auto-increments .version in a reused output
+# directory and changes UTS_VERSION between otherwise identical builds.
+export KBUILD_BUILD_VERSION=${KBUILD_BUILD_VERSION:-1}
 
 cd "$SEL"
 echo "== toolchain"
@@ -55,6 +58,11 @@ install -m 0755 "$SEL/build/bootmenu" "$R/bin/bootmenu"
 install -m 0755 "$SEL/build/idme-set-bootmode" "$R/bin/idme-set-bootmode"
 install -m 0755 "$SEL/build/idme-clear-update" "$R/bin/idme-clear-update"
 install -m 0755 "$SEL/build/selector-reboot" "$R/bin/reboot-now"
+install -m 0755 "$SEL/build/hibmap" "$R/bin/hibmap"
+install -m 0755 "$SEL/build/hib-refresh" "$R/bin/hib-refresh"
+install -m 0755 "$SEL/wifi-recover.sh" "$R/bin/wifi-recover"
+install -m 0755 "$SEL/duet-hib.sh" "$R/bin/duet-hib"
+install -m 0644 "$SEL/hib-lib.sh" "$R/hib-lib.sh"
 install -m 0644 "$SEL/menu-images/menu-android17.raw" "$R/menu-android17.raw"
 install -m 0644 "$SEL/menu-images/menu-kindleos.raw" "$R/menu-kindleos.raw"
 mkdir -p "$R/firmware/image/epdc/duet" "$R/firmware/image/brcm"
@@ -71,11 +79,14 @@ else
 fi
 install -m 0755 "$SEL/init.selector" "$R/init"
 
-# The rootfs must not carry test residue or the running device's /init.
+# The rootfs must not carry old debug/test residue or the running device's /init.
 grep -q 'idme-set-bootmode diags' "$R/init"
-! grep -qE 'HIB:|hib.swap|duet_hibtest|userspace-abort|research|duet_preinit|enable_watchdog|debug\.log' "$R/init"
+! grep -qE 'duet_hibtest|userspace-abort|research|duet_preinit|enable_watchdog|debug\.log' "$R/init"
 [ ! -e "$R/dbgdump" ] && [ ! -e "$R/stay" ]
 sh -n "$R/init"
+sh -n "$R/bin/duet-hib"
+sh -n "$R/bin/wifi-recover"
+sh -n "$R/hib-lib.sh"
 find "$R" \( -type b -o -type c -o -type p -o -type s \) | grep . && { echo "unexpected special node in rootfs"; exit 1; } || true
 
 find "$R" -exec touch -h -d "@$SOURCE_DATE_EPOCH" {} +
@@ -85,7 +96,8 @@ find "$R" -exec touch -h -d "@$SOURCE_DATE_EPOCH" {} +
 ( cd "$OUT" && zcat rootfs.cpio.gz | cpio -itv > rootfs.listv 2>/dev/null )
 grep -qE '^-rwxr-xr-x .* init$' "$OUT/rootfs.listv" || { echo "/init mode not 0755"; exit 1; }
 for f in menu-android17.raw menu-kindleos.raw bin/bootmenu bin/idme-set-bootmode \
-	bin/idme-clear-update bin/reboot-now firmware/image/epdc/duet/waveform.duet.gz \
+	bin/idme-clear-update bin/reboot-now bin/hibmap bin/hib-refresh bin/wifi-recover bin/duet-hib hib-lib.sh \
+	firmware/image/epdc/duet/waveform.duet.gz \
 	firmware/image/brcm/brcmfmac43430-sdio.bin; do
 	grep -qxF "$f" "$OUT/rootfs.list" || { echo "missing from cpio: $f"; exit 1; }
 done
@@ -96,6 +108,14 @@ mkdir -p "$O"
 cp "$OLD_O/.config" "$O/.config"
 CMDLINE=$(tr -d '\n' < "$CMDLINE_FILE")
 echo "CMDLINE=$CMDLINE"
+case " $CMDLINE " in
+*" hibernate=nocompress "*) ;;
+*) echo "CMDLINE_FILE must include hibernate=nocompress for the selector hibernation test path" >&2; exit 1 ;;
+esac
+case " $CMDLINE " in
+*" imx2_wdt.timeout=128 "*) ;;
+*) echo "CMDLINE_FILE must include imx2_wdt.timeout=128 so resume cannot trip the watchdog" >&2; exit 1 ;;
+esac
 cd "$K"
 scripts/config --file "$O/.config" --set-str CMDLINE "$CMDLINE"
 scripts/config --file "$O/.config" --disable CMDLINE_FROM_BOOTLOADER
@@ -157,8 +177,9 @@ echo "== manifest"
 	echo "cmdline=$CMDLINE"
 	echo "base_rootfs=$BASE"
 	echo "sha256:"
-	( cd "$SEL" && sha256sum init.selector bootmenu.c bootmenu_logic.c idme-tools.c selector-reboot.c \
-		build/bootmenu build/idme-set-bootmode build/idme-clear-update build/selector-reboot \
+	( cd "$SEL" && sha256sum init.selector hib-lib.sh duet-hib.sh wifi-recover.sh hibmap.c hib-refresh.c bootmenu.c bootmenu_logic.c \
+		idme-tools.c selector-reboot.c \
+		build/bootmenu build/idme-set-bootmode build/idme-clear-update build/selector-reboot build/hibmap build/hib-refresh \
 		menu-images/menu-android17.raw menu-images/menu-kindleos.raw \
 		byod/waveform.duet.gz selector-uImage.bin rootfs.cpio.gz env-sleep.bin env-A.bin env-B.bin env-C.bin | sed 's/^/  /' )
 	echo "sizes:"

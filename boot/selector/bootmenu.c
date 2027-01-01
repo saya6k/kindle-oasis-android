@@ -34,6 +34,18 @@
 #define DEFAULT_TIMEOUT_MS 5000
 #define DEFAULT_FB "/dev/fb0"
 #define DEFAULT_LOG "/tmp/bootmenu.log"
+#define BAR_CELLS 10
+#define BAR_CELL_W 60
+#define BAR_CELL_H 28
+#define BAR_GAP 8
+#define BAR_X 200
+#define BAR_Y 1324
+#define MENU_BG 0xf2
+#define BAR_OUTLINE 0x10
+#define BAR_FILL 0x10
+#ifndef WAVEFORM_MODE_DU
+#define WAVEFORM_MODE_DU 1
+#endif
 
 static int kmsg_fd = -1;
 static int log_fd = -1;
@@ -229,6 +241,79 @@ static void display_close(struct display *d)
 		close(d->fd);
 }
 
+static void display_fill_rect(struct display *d, int x, int y, int w, int h,
+			      unsigned char value)
+{
+	if (x < 0) {
+		w += x;
+		x = 0;
+	}
+	if (y < 0) {
+		h += y;
+		y = 0;
+	}
+	if (x + w > (int)d->v.xres)
+		w = (int)d->v.xres - x;
+	if (y + h > (int)d->v.yres)
+		h = (int)d->v.yres - y;
+	if (w <= 0 || h <= 0)
+		return;
+	for (int r = 0; r < h; r++)
+		memset(d->mem + (size_t)(y + r) * d->f.line_length + x,
+		       value, (size_t)w);
+}
+
+static int display_update_rect(struct display *d, int x, int y, int w, int h,
+			       int partial)
+{
+	struct mxcfb_update_data u;
+	struct mxcfb_update_marker_data m;
+
+	memset(&u, 0, sizeof(u));
+	u.update_region.left = (unsigned int)x;
+	u.update_region.top = (unsigned int)y;
+	u.update_region.width = (unsigned int)w;
+	u.update_region.height = (unsigned int)h;
+	/* The countdown bar uses the fast DU waveform so each step finishes in
+	 * well under a frame interval; AUTO can select a slow GC waveform. */
+	u.waveform_mode = partial ? WAVEFORM_MODE_DU : WAVEFORM_MODE_AUTO;
+	u.update_mode = partial ? UPDATE_MODE_PARTIAL : UPDATE_MODE_FULL;
+	u.update_marker = ++d->marker;
+	u.temp = TEMP_USE_AMBIENT;
+	if (ioctl(d->fd, MXCFB_SEND_UPDATE, &u) < 0)
+		return -1;
+	memset(&m, 0, sizeof(m));
+	m.update_marker = d->marker;
+	if (ioctl(d->fd, MXCFB_WAIT_FOR_UPDATE_COMPLETE, &m) < 0 &&
+	    errno != EINTR)
+		return -1;
+	return 0;
+}
+
+/* Draw the remaining-time segmented bar over the blank strip at the bottom. */
+static int display_countdown_bar(struct display *d, int filled)
+{
+	int total_w = BAR_CELLS * BAR_CELL_W + (BAR_CELLS - 1) * BAR_GAP;
+
+	if (filled < 0)
+		filled = 0;
+	if (filled > BAR_CELLS)
+		filled = BAR_CELLS;
+	display_fill_rect(d, BAR_X - 4, BAR_Y - 4, total_w + 8,
+			  BAR_CELL_H + 8, MENU_BG);
+	for (int i = 0; i < BAR_CELLS; i++) {
+		int x = BAR_X + i * (BAR_CELL_W + BAR_GAP);
+
+		display_fill_rect(d, x, BAR_Y, BAR_CELL_W, BAR_CELL_H,
+				  BAR_OUTLINE);
+		display_fill_rect(d, x + 2, BAR_Y + 2, BAR_CELL_W - 4,
+				  BAR_CELL_H - 4,
+				  i < filled ? BAR_FILL : MENU_BG);
+	}
+	return display_update_rect(d, BAR_X - 4, BAR_Y - 4, total_w + 8,
+				   BAR_CELL_H + 8, 1);
+}
+
 static int read_last_choice(const char *path, char *raw, size_t rawsz)
 {
 	int fd = open(path, O_RDONLY | O_CLOEXEC);
@@ -400,12 +485,36 @@ int main(int argc, char **argv)
 
 	long long deadline = now_ms() + timeout_ms;
 	long long start = now_ms();
+	int show_bar = timeout_ms > 0;
+	int last_cells = -1;
 	enum boot_choice choice = BOOT_CHOICE_NONE;
 	int by_touch = 0;
 	while (now_ms() < deadline) {
-		long long rem = deadline - now_ms();
-		if (rem > 1000)
-			rem = 1000;
+		long long now = now_ms();
+		if (show_bar) {
+			long long remain = deadline - now;
+			int cells = 0;
+
+			if (remain > 0)
+				cells = (int)((remain * BAR_CELLS +
+					       timeout_ms - 1) / timeout_ms);
+			if (cells != last_cells && remain > 20) {
+				if (display_countdown_bar(&disp, cells) < 0) {
+					sel_log("bar: partial update failed: %s; disabling bar",
+						strerror(errno));
+					show_bar = 0;
+				}
+				last_cells = cells;
+			}
+		}
+		now = now_ms();
+		long long rem = deadline - now;
+		if (rem <= 0)
+			break;
+		if (rem > 50)
+			rem = 50;
+		if (rem < 1)
+			rem = 1;
 		struct pollfd pfd;
 		pfd.fd = evfd;
 		pfd.events = POLLIN;
