@@ -59,6 +59,10 @@ English: [README.en.md](README.en.md)
 
 Android 부팅 시 펌웨어는 `/vendor/firmware`에 bind mount됩니다. 자세한 내용은 [docs/BYOD.md](docs/BYOD.md)를 참고하세요.
 
+## 듀얼 부트 선택기 (실험적)
+
+`android-17` 브랜치에는 diag 슬롯을 사용하는 직접 부트 선택기 소스와 문서가 추가되어 있습니다: `boot/selector/`, [docs/DUALBOOT.md](docs/DUALBOOT.md). `Android17-Duet.sh` 릴리스/설치 경로에는 포함되지 않으며, 부트 영역을 쓰고 Wi-Fi SSH 복구가 보장되지 않는 실험적 기능입니다. 사용 전 백업·Stage A 일회성 검증·복구 한계를 반드시 읽으세요. English: [docs/DUALBOOT.en.md](docs/DUALBOOT.en.md)
+
 ## 빌드와 릴리스 해시
 
 AOSP 17과 Linux 6.12.123(NXP `linux-imx` `lf-6.12.49-2.2.0` + linux-stable v6.12.123, [saya6k/linux-imx `duet-6.12.123`](https://github.com/saya6k/linux-imx/tree/9cf6ca011703c616a38a9295a1d8c06bda706f56))을 사용합니다. 소스 트리·패치·빌드 방법은 [docs/BUILD.md](docs/BUILD.md)에 있습니다. v17.0.0 릴리스 산출물:

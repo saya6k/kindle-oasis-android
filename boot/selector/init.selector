@@ -1,0 +1,383 @@
+#!/bin/sh
+# SPDX-License-Identifier: GPL-2.0-only
+# PID 1 for the duet Boot Selector kernel (Linux 6.12.123, direct U-Boot boot).
+# Early IDME fallback arm, EPDC boot menu (Android 17 / KindleOS), boot-last in
+# the user FAT, then either reboot to KindleOS via U-Boot bootmode=diags or
+# continue with the verified Android preinit flow (Wi-Fi/SSH/EPDC/duetloop).
+/bin/busybox --install -s /bin
+mkdir -p /proc /sys /dev /tmp /run /var/run /kus /newroot
+mount -t proc proc /proc
+mount -t sysfs sysfs /sys
+mount -t devtmpfs devtmpfs /dev 2>/dev/null
+mount -t tmpfs tmpfs /tmp
+mount -t tmpfs tmpfs /var/run
+mkdir -p /dev/pts && mount -t devpts devpts /dev/pts
+k() { echo "SEL: $*" >/dev/kmsg; }
+k init started
+mount -t debugfs debugfs /sys/kernel/debug 2>/dev/null
+U=/dev/mmcblk1p4
+BASE=8192
+
+# >>> SELECTOR_EARLY_ARM
+# ---- Early fallback arm -------------------------------------------------
+# Before anything risky (EPDC/Wi-Fi/menu): arm IDME temp bootmode=diags.
+# U-Boot consumes it only on the next boot; a reset before the clear below
+# lands in bootcmd_diags -> stock KindleOS. The clear happens right after the
+# menu/boot-last step on the Android path.
+n=0
+while [ $n -lt 100 ] && { [ ! -b /dev/mmcblk1 ] || [ ! -b /dev/mmcblk1boot0 ]; }; do
+	usleep 100000
+	n=$((n+1))
+done
+if /bin/idme-set-bootmode diags > /tmp/idme-arm.log 2>&1; then
+	k "early arm diags ok: $(tr '\n' ' ' < /tmp/idme-arm.log)"
+else
+	k "early arm diags FAILED: $(tr '\n' ' ' < /tmp/idme-arm.log 2>/dev/null)"
+fi
+
+# <<< SELECTOR_EARLY_ARM
+
+# ---- PMIC restore (only from the exact stock suspend leftovers) --------
+restore() {
+	before=$(i2cget -f -y 0 0x3c $1 2>&1)
+	[ "$before" = "$2" ] && i2cset -f -y 0 0x3c $1 $3
+	echo "PMIC $1 before=$before after=$(i2cget -f -y 0 0x3c $1 2>&1)" >> /tmp/pmic.log
+}
+restore 0x4f 0x54 0x70
+restore 0x8c 0x87 0x9b
+restore 0x82 0x00 0x38
+k "$(cat /tmp/pmic.log 2>/dev/null | tr '\n' ' ')"
+
+# ---- EPDC waveform setup (synchronous, before the menu) ----------------
+epdc_setup() {
+	u32() { od -An -tu4 -j"$2" -N4 "$1" | tr -d ' '; }
+	if ! zcat /firmware/image/epdc/duet/waveform.duet.gz > /tmp/wf.env 2>/tmp/epdc.err; then
+		k "EPDC: waveform extract failed: $(cat /tmp/epdc.err 2>/dev/null | tr '\n' ' ')"
+		return 1
+	fi
+	size=$(u32 /tmp/wf.env 20)
+	off=$(u32 /tmp/wf.env 24)
+	if [ -z "$size" ] || [ -z "$off" ] || [ "$size" = 0 ]; then
+		rm -f /tmp/wf.env
+		k "EPDC: bad waveform envelope size=$size off=$off"
+		return 1
+	fi
+	tail -c +$((off + 1)) /tmp/wf.env | head -c "$size" > /tmp/epdc.wrf
+	rm -f /tmp/wf.env
+	F=/sys/class/firmware/imx!epdc!epdc_EN060TC1.fw
+	n=0
+	while [ ! -e "$F/loading" ] && [ $n -lt 30 ]; do
+		sleep 1
+		n=$((n+1))
+	done
+	if [ -e "$F/loading" ]; then
+		echo 1 > "$F/loading"
+		cat /tmp/epdc.wrf > "$F/data"
+		echo 0 > "$F/loading"
+		sleep 3
+		echo 0 > /sys/class/graphics/fbcon/cursor_blink 2>/dev/null
+		echo 0 > /sys/class/vtconsole/vtcon1/bind 2>/dev/null
+		rm -f /tmp/epdc.wrf
+		k "EPDC: waveform loaded, fbcon released"
+		return 0
+	fi
+	k "EPDC: no firmware request after 30 s"
+	return 1
+}
+
+epdc_splash() {
+	if /bin/epdc-splash /boot-splash.raw >/dev/null 2>&1; then
+		k "EPDC: splash drawn"
+		/bin/epdc-dots 464 586 144 28 /boot-dots.raw 5 450 /tmp/epdc-stop >/dev/null 2>&1 &
+		dots=$!
+		n=0
+		while kill -0 $dots 2>/dev/null; do
+			if [ -e /tmp/epdc-stop ]; then
+				n=$((n+1))
+				[ $n -ge 3 ] && break
+			fi
+			sleep 1
+		done
+		kill $dots 2>/dev/null
+		wait $dots 2>/dev/null
+	else
+		k "EPDC: splash failed, fallback black/white"
+		/bin/epdc-test 0 >/dev/null 2>&1
+		/bin/epdc-test 1 >/dev/null 2>&1
+	fi
+}
+
+# ---- User store FAT helpers --------------------------------------------
+mount_fat() {
+	umount /kus 2>/dev/null
+	losetup -d /dev/loop7 2>/dev/null
+	if [ "$1" = ro ]; then
+		losetup -r -o $BASE /dev/loop7 $U || return 1
+	else
+		losetup -o $BASE /dev/loop7 $U || return 1
+	fi
+	mount -t vfat -o "$1" /dev/loop7 /kus
+}
+
+umount_fat() {
+	sync
+	umount /kus 2>/dev/null
+	losetup -d /dev/loop7 2>/dev/null
+}
+
+write_boot_last() {
+	val=$1
+	: > /tmp/bl.err
+	if printf '%s\n' "$val" > /kus/boot-tmp 2>/tmp/bl.err; then
+		sync
+		if mv -f /kus/boot-tmp /kus/boot-last 2>>/tmp/bl.err; then
+			sync
+			k "boot-last=$val saved"
+			return 0
+		fi
+		rm -f /kus/boot-last
+		if mv -f /kus/boot-tmp /kus/boot-last 2>>/tmp/bl.err; then
+			sync
+			k "boot-last=$val saved (after unlink)"
+			return 0
+		fi
+	fi
+	k "boot-last write FAILED: $(cat /tmp/bl.err 2>/dev/null | tr '\n' ' ')"
+	return 1
+}
+
+# >>> SELECTOR_FALLBACK
+fallback_kindleos() {
+	k "FALLBACK KindleOS: $*"
+	/bin/idme-set-bootmode diags > /tmp/idme-fb.log 2>&1
+	k "fallback arm diags: $(tr '\n' ' ' < /tmp/idme-fb.log 2>/dev/null)"
+	echo 0 > /proc/sys/kernel/printk 2>/dev/null
+	sync
+	/bin/reboot-now > /tmp/reboot.log 2>&1
+	k "reboot-now returned rc=$? $(cat /tmp/reboot.log 2>/dev/null | tr '\n' ' ')"
+	echo b > /proc/sysrq-trigger 2>/dev/null
+	while :; do sleep 60; done
+}
+# <<< SELECTOR_FALLBACK
+
+# >>> SELECTOR_WIFI_FUNC
+# Optional Wi-Fi SSH recovery: the rootfs must provide wpa_supplicant,
+# wpa_cli, dropbear and the owner's /etc/wpa.conf and authorized keys. None of
+# those credentials are part of the public repository.
+wifi_ssh_setup() {
+# Wi-Fi: BCM4343W through brcmfmac on USDHC3. The firmware and NVRAM are the
+# Kindle's own firmware in /firmware/image/brcm (BYOD).
+FW=/firmware/image/brcm; NV=/tmp/nvram.txt
+cp $FW/brcmfmac43430-sdio.txt $NV
+n=0; while [ ! -b /dev/mmcblk1boot0 ] && [ $n -lt 10 ]; do sleep 1; n=$((n+1)); done
+MAC=$(dd if=/dev/mmcblk1boot0 bs=16 skip=$((0x5e03)) count=1 2>/dev/null | head -c 12 | tr A-F a-f | sed 's/../&:/g;s/:$//')
+if echo "$MAC" | grep -qE '^([0-9a-f]{2}:){5}[0-9a-f]{2}$'; then
+	sed -i "s/^\(il0\)\{0,1\}macaddr=.*/\1macaddr=$MAC/" $NV
+	k "WIFI: MAC $MAC from idme"
+else
+	k "WIFI: no MAC in idme ('$MAC'), keeping the NVRAM's"; MAC=
+fi
+t=0
+while [ $t -lt 400 ] && [ ! -e /sys/class/net/wlan0 ]; do
+	for d in /sys/class/firmware/brcm!*; do
+		[ -e "$d/loading" ] || continue
+		case "$d" in
+		*.txt) src=$NV ;;
+		*.bin) src=$FW/brcmfmac43430-sdio.bin ;;
+		*) echo -1 > "$d/loading"; k "WIFI: skipped ${d##*/}"; continue ;;
+		esac
+		echo 1 > "$d/loading"; cat "$src" > "$d/data"; echo 0 > "$d/loading"
+		k "WIFI: fallback gave ${d##*/}"
+	done
+	usleep 100000; t=$((t+1))
+done
+k "WIFI: after ${t}00ms net=$(ls /sys/class/net | tr '\n' ' ') mmc=$(ls /sys/bus/mmc/devices 2>&1 | tr '\n' ' ') sdio=$(cat /sys/bus/sdio/devices/*/vendor /sys/bus/sdio/devices/*/device 2>/dev/null | tr '\n' ' ')"
+dmesg | grep -iE "brcmf|mmc[0-9]|sdio|pwrseq|usdhc|2198000" | tail -25 | while read -r l; do k "WIFI dm: $l"; done
+if [ -e /sys/class/net/wlan0 ]; then
+	[ -z "$MAC" ] || ip link set wlan0 address $MAC
+	ip link set wlan0 up
+	/usr/bin/wpa_supplicant -B -P /tmp/wpa.pid -i wlan0 -D nl80211 -c /etc/wpa.conf > /tmp/wpa.log 2>&1
+	n=0; st=
+	while [ $n -lt 30 ]; do
+		st=$(/usr/bin/wpa_cli -i wlan0 status 2>/dev/null | grep wpa_state=)
+		[ "$st" = wpa_state=COMPLETED ] && break
+		sleep 1; n=$((n+1))
+	done
+	k "WIFI: $st after ${n}s $(/usr/bin/wpa_cli -i wlan0 status 2>/dev/null | grep -E '^(ssid|freq)=' | tr '\n' ' ')"
+	k "WIFI wpa log: $(tail -c 300 /tmp/wpa.log | tr '\n' ' ')"
+	if [ "$st" = wpa_state=COMPLETED ]; then
+		udhcpc -i wlan0 -n -q -t 8 -s /bin/dhcp.sh > /tmp/dhcp.log 2>&1
+		k "NET: $(ip -4 addr show wlan0 | grep inet | tr -s ' ') gw=$(ip route | grep default)"
+		k "RNG before: entropy=$(cat /proc/sys/kernel/random/entropy_avail)"
+		/bin/rnd-seed 2>&1 | while read -r l; do k "RNG: $l"; done
+		k "RNG after: entropy=$(cat /proc/sys/kernel/random/entropy_avail) $(dmesg | grep -i 'crng init' | tail -1)"
+		/usr/bin/dropbearmulti dropbear -F -E -s -R -p 22 -P /tmp/dropbear.pid > /tmp/dropbear.log 2>&1 &
+		sleep 3
+		k "SSH: dropbear pid=$(cat /tmp/dropbear.pid 2>/dev/null) listen=$(netstat -ltn 2>/dev/null | grep -c ':22 ') $(tail -c 300 /tmp/dropbear.log | tr '\n' ' ')"
+		connected=1
+	fi
+fi
+k "MEM: $(grep -E 'MemTotal|MemFree' /proc/meminfo | tr -s ' ' | tr '\n' ' ')"
+k "INPUT: $(grep '^N:' /proc/bus/input/devices | tr '\n' ' ') IIO: $(cat /sys/bus/iio/devices/*/name 2>/dev/null | tr '\n' ' ')"
+dmesg | grep -iE "cyttsp|bmc150|gpio-keys|i2c" | tail -15 | while read -r l; do k "INPUT dm: $l"; done
+[ "$connected" = 1 ] && k "ready: ssh root@$(ip -4 addr show wlan0 | grep -o 'inet [0-9.]*' | cut -d' ' -f2)"
+}
+# <<< SELECTOR_WIFI_FUNC
+
+# ---- Boot menu ----------------------------------------------------------
+if ! epdc_setup; then
+	fallback_kindleos "EPDC setup failed before boot menu"
+fi
+fat_ok=
+if [ -b $U ] && mount_fat rw > /tmp/fat.log 2>&1; then
+	fat_ok=1
+	k "user store mounted rw at /kus"
+else
+	k "user store rw mount failed: $(cat /tmp/fat.log 2>/dev/null | tr '\n' ' ')"
+fi
+# >>> SELECTOR_MENU
+/bin/bootmenu
+# <<< SELECTOR_MENU
+bm_rc=$?
+choice=
+if [ -f /tmp/boot-choice ]; then
+	choice=$(tr -d ' \t\r\n' < /tmp/boot-choice 2>/dev/null)
+fi
+if [ $bm_rc -ne 0 ] || { [ "$choice" != android17 ] && [ "$choice" != kindleos ]; }; then
+	[ -n "$fat_ok" ] && umount_fat
+	fallback_kindleos "bootmenu rc=$bm_rc choice='$choice'"
+fi
+k "bootmenu rc=$bm_rc choice=$choice"
+if [ -n "$fat_ok" ]; then
+	write_boot_last "$choice"
+	umount_fat
+else
+	k "skip boot-last write (FAT not mounted)"
+fi
+
+# >>> SELECTOR_KINDLEOS
+if [ "$choice" = kindleos ]; then
+	k "KindleOS selected: ensure IDME diags temp, then reboot"
+	/bin/idme-set-bootmode diags > /tmp/idme-kind.log 2>&1
+	k "idme diags: $(tr '\n' ' ' < /tmp/idme-kind.log 2>/dev/null)"
+	sync
+	/bin/reboot-now > /tmp/reboot.log 2>&1
+	k "reboot-now returned rc=$? $(cat /tmp/reboot.log 2>/dev/null | tr '\n' ' ')"
+	echo b > /proc/sysrq-trigger 2>/dev/null
+	while :; do sleep 60; done
+fi
+# <<< SELECTOR_KINDLEOS
+
+# ---- Android 17 path ---------------------------------------------------
+# >>> SELECTOR_CLEAR
+if /bin/idme-clear-update > /tmp/idme-clear.log 2>&1; then
+	k "early fallback cleared: $(tr '\n' ' ' < /tmp/idme-clear.log)"
+else
+	k "early fallback clear FAILED: $(tr '\n' ' ' < /tmp/idme-clear.log 2>/dev/null)"
+fi
+# <<< SELECTOR_CLEAR
+sync
+
+# Boot splash runs while Wi-Fi comes up; the dots stop just before handoff.
+( epdc_splash ) &
+epdc_pid=$!
+
+wifi_ssh_setup
+touch /tmp/epdc-stop
+wait $epdc_pid
+
+fail() { k "FAIL: $*"; exec sh -c 'while :; do sleep 3600; done'; }
+[ -e /tmp/no-android ] && fail "no-android"
+[ -b $U ] || fail "no $U"
+mkdir -p /kus
+mount_fat ro || fail "user store"
+# Public Android 17 uses /android17; keep the legacy local debug layout as a
+# fallback for images that are still in /android11.
+D=/kus/android17
+[ -d "$D" ] || D=/kus/android11
+for i in "system.img /dev/loop0 ro" "vendor.img /dev/loop1 ro" "data.img /dev/loop2"; do
+	set -- $i
+	/bin/duetloop $D/$1 $U $BASE $2 $3 > /tmp/l 2>&1 || fail "$1: $(cat /tmp/l)"
+	k "$(cat /tmp/l)"
+done
+
+# Keep the root dropbear reachable after Android's netd replaces policy
+# routing and firewall chains (the preinit's wpa_supplicant is released below;
+# dropbear rides on Android's own Wi-Fi connection).
+GW=$(ip route | awk '/^default/{print $3; exit}')
+( while :; do
+	ip rule show 2>/dev/null | grep -q '^5:' || ip rule add from all lookup main pref 5 2>/dev/null
+	ip rule show 2>/dev/null | grep -q '^1:' || ip rule add from all lookup main pref 1 2>/dev/null
+	[ -z "$GW" ] || ip route | grep -q '^default' || ip route add default via $GW dev wlan0 2>/dev/null
+	chroot /proc/1/root /system/bin/iptables -C INPUT -j ACCEPT 2>/dev/null || chroot /proc/1/root /system/bin/iptables -I INPUT 1 -j ACCEPT 2>/dev/null
+	chroot /proc/1/root /system/bin/iptables -C OUTPUT -j ACCEPT 2>/dev/null || chroot /proc/1/root /system/bin/iptables -I OUTPUT 1 -j ACCEPT 2>/dev/null
+	sleep 10
+done ) </dev/null >/dev/null 2>&1 &
+
+# Keep the screen awake on the charger once Android boot completes. Network
+# credentials are site-specific and are not part of this tree: preinit uses
+# /etc/wpa.conf from the locally built rootfs, and Android's own saved networks
+# are managed by Android (or by a site-specific hook added locally).
+( C="chroot /proc/1/root /system/bin"
+  until [ "$($C/getprop sys.boot_completed)" = 1 ]; do sleep 10; done
+  for i in $(seq 1 30); do
+    [ "$($C/settings get global stay_on_while_plugged_in)" = 7 ] && break
+    $C/settings put global stay_on_while_plugged_in 7; sleep 5
+  done ) </dev/null >/dev/null 2>&1 &
+
+( pre=$(pidof wpa_supplicant)
+  while :; do
+    for p in $(pidof wpa_supplicant); do [ "$p" = "$pre" ] || break 2; done; sleep 1
+  done
+  /usr/bin/wpa_cli -i wlan0 disconnect; kill -9 $pre
+  echo "WIFIAUTO: released wlan0 at $(cut -d. -f1 /proc/uptime)s" >> /tmp/wifi.log ) </dev/null >/dev/null 2>&1 &
+
+# Release wlan0 before Android starts.
+pre=$(cat /tmp/wpa.pid 2>/dev/null)
+rm -f /tmp/wpa.pid
+k "WIFI: preinit's wpa_supplicant released wlan0 before Android handoff"
+umount /kus; losetup -d /dev/loop7
+
+# What Android's first stage would have done (system/core/init/first_stage_init.cpp, 10.0).
+R=/newroot
+imgdev() {
+	for d in /sys/block/dm-*; do
+		[ "$(cat $d/dm/name 2>/dev/null)" = "duet-loop$1" ] && [ -b /dev/${d##*/} ] && { echo 32 > $d/queue/read_ahead_kb; echo /dev/${d##*/}; return; }
+	done
+	echo 32 > /sys/block/loop$1/queue/read_ahead_kb; echo /dev/loop$1
+}
+mkdir -p $R
+mount -t ext4 -o ro $(imgdev 0) $R || fail "mount system"
+mount -t ext4 -o ro $(imgdev 1) $R/vendor || fail "mount vendor"
+mkdir -p $R/vendor/firmware
+mount --bind /firmware/image $R/vendor/firmware || fail "vendor firmware"
+mount -t tmpfs -o mode=0755,nosuid tmpfs $R/dev
+mkdir -p $R/dev/pts $R/dev/socket
+mount -t devpts -o mode=0620,gid=5,ptmxmode=0666 devpts $R/dev/pts
+mknod -m 0600 $R/dev/console c 5 1
+mknod -m 0600 $R/dev/kmsg c 1 11
+mknod -m 0666 $R/dev/null c 1 3
+mknod -m 0666 $R/dev/random c 1 8
+mknod -m 0666 $R/dev/urandom c 1 9
+mknod -m 0666 $R/dev/ptmx c 5 2
+mount -t proc -o hidepid=2,gid=3009 proc $R/proc
+chmod 0440 $R/proc/cmdline
+mount -t sysfs sysfs $R/sys
+mount -t selinuxfs selinuxfs $R/sys/fs/selinux
+mount -t tmpfs -o mode=0755,uid=0,gid=1000 tmpfs $R/mnt
+mkdir -p $R/mnt/vendor $R/mnt/product
+mount -t tmpfs -o mode=0755,uid=0,gid=0 tmpfs $R/apex
+mkdir -p $R/debug_ramdisk $R/linkerconfig
+mount -t tmpfs -o mode=0755,uid=0,gid=0 tmpfs $R/debug_ramdisk
+mount -t tmpfs -o mode=0755,uid=0,gid=0 tmpfs $R/linkerconfig
+mount -t tmpfs -o mode=0770,uid=1000,gid=2001 tmpfs $R/cache
+k "handing over to Android init: $(grep -E 'MemFree' /proc/meminfo | tr -s ' ')"
+echo 1 > /proc/sys/kernel/printk
+up=$(cut -d' ' -f1 /proc/uptime)
+export INIT_STARTED_AT="${up%.*}${up#*.}0000000" INIT_SELINUX_TOOK=0
+# switch_root would delete this initramfs; move the new root over it instead
+# so what runs from here keeps its files (SSH, idme helpers, logs).
+rm -f /bin/epdc-* /bin/duetloop /bin/rnd-seed /bin/bootmenu /boot-splash.raw /boot-dots.raw /menu-android17.raw /menu-kindleos.raw
+cd $R
+mount --move . / || fail "move root"
+exec chroot . /system/bin/init selinux_setup

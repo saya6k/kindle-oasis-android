@@ -16,7 +16,7 @@ Third-party components in this repository and the public release. File-level lic
 | BusyBox | 1.36.1 (static) | GPL-2.0-only | https://busybox.net/downloads/busybox-1.36.1.tar.bz2 , `config/busybox-1.36.1.config` |
 | musl (statically linked helper) | musl-arm toolchain | MIT | https://musl.libc.org/ |
 | SHA-256 implementation | Brad Conte | Public domain | https://github.com/B-Con/crypto-algorithms (`boot/handoff/sha256.c`) |
-| Handoff module, loader, helper, preinit, EPDC tools | This project | GPL-2.0-only | `boot/`, `scripts/local-a17/` |
+| Handoff module, loader, helper, preinit, EPDC tools, dual-boot selector | This project | GPL-2.0-only | `boot/`, `scripts/local-a17/` |
 | Boot splash overlay artwork | This project (Roboto rendering) | Apache-2.0 | `scripts/local-a17/` |
 | Empty data image | Generated from an empty directory by this project | Apache-2.0 | see `docs/BUILD.md` |
 

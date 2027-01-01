@@ -16,7 +16,7 @@
 | BusyBox | 1.36.1 (정적) | GPL-2.0-only | https://busybox.net/downloads/busybox-1.36.1.tar.bz2 , `config/busybox-1.36.1.config` |
 | musl (helper 정적 링크) | musl-arm toolchain | MIT | https://musl.libc.org/ |
 | SHA-256 구현 | Brad Conte | 퍼블릭 도메인 | https://github.com/B-Con/crypto-algorithms (`boot/handoff/sha256.c`) |
-| 핸드오프 모듈, 로더, helper, preinit, EPDC 도구 | 이 프로젝트 | GPL-2.0-only | `boot/`, `scripts/local-a17/` |
+| 핸드오프 모듈, 로더, helper, preinit, EPDC 도구, 듀얼 부트 선택기 | 이 프로젝트 | GPL-2.0-only | `boot/`, `scripts/local-a17/` |
 | 부팅 스플래시 오버레이 아트워크 | 이 프로젝트 (Roboto 렌더링 포함) | Apache-2.0 | `scripts/local-a17/` |
 | 빈 데이터 이미지 | 이 프로젝트가 빈 디렉터리에서 생성 | Apache-2.0 | 위 `docs/BUILD.md` |
 

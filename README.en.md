@@ -48,6 +48,10 @@ Release: [v17.0.0](https://github.com/saya6k/kindle-oasis-android/releases/tag/v
 
 The launcher helper (`boot/devicedata`) runs in stock KindleOS and archives the device's own Wi-Fi/Bluetooth firmware/NVRAM/HCD (`/opt/brcm_4343w/...`), panel waveform (`/proc/eink/...`), and eMMC/ATAG data into the initramfs. Firmware is bind-mounted at `/vendor/firmware` during boot. See [docs/BYOD.md](docs/BYOD.md).
 
+## Dual-boot selector (experimental)
+
+The `android-17` branch includes source and documentation for an experimental direct boot selector that uses the diag slot: `boot/selector/` and [docs/DUALBOOT.en.md](docs/DUALBOOT.en.md). It is not part of the `Android17-Duet.sh` installer or release path, writes boot areas, and does not guarantee Wi-Fi SSH recovery. Read the backup, one-shot Stage A, and recovery limits before using it. Korean: [docs/DUALBOOT.md](docs/DUALBOOT.md)
+
 ## Build and release hashes
 
 Built with AOSP 17 and Linux 6.12.123 (NXP `linux-imx` `lf-6.12.49-2.2.0` + linux-stable v6.12.123, [saya6k/linux-imx `duet-6.12.123`](https://github.com/saya6k/linux-imx/tree/9cf6ca011703c616a38a9295a1d8c06bda706f56)). Sources, patches, and build notes are in [docs/BUILD.md](docs/BUILD.md). v17.0.0 release hashes:

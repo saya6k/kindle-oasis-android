@@ -6,7 +6,7 @@ kernel module, and the other programs are distributed with it.
 
 ```
 handoff/          the handover module duet_first_kernel.ko: inside the stock kernel it loads
-                  Readom's kernel and boot arguments into memory and jumps to them. It writes no
+                  the Android kernel and boot arguments into memory and jumps to them. It writes no
                   partition and changes no boot loader. tests/ holds the QEMU fixtures
 handoff-init/     PID 1 after the handover: puts back the PMIC registers the stock suspend path
                   left at their suspend levels (LDO7 "keeper" 1.8 V -> 3.2 V, BUCK1 sequencing),
@@ -18,7 +18,8 @@ devicedata/       reads the device's own data from the stock system on every sta
 profiles/         the model description, one JSON per machine
 build_module.py   builds the handover module
 build_launcher.py builds the launcher and helper
-build_entry.py    packs all of the above + kernel + installer + screens into one Readom.sh
+selector/         experimental direct dual-boot selector for the diag slot
+build_entry.py    packs all of the above + kernel + installer + screens into one Android17-Duet.sh
 ```
 
 ## Two decisions that shaped it
@@ -31,7 +32,7 @@ entry's build receipt says `contains_device_data: false`.
 **The boot image stays the same.** When `boot-*.art`/`.oat`/`.vdex` change, the compiled code
 of every app in `/data` is invalidated and the first start after an upgrade recompiles them
 (minutes per large app). So framework resources only change values, never add names. The reasons
-are in [readom:docs/design/release-build.md](https://github.com/hbyxabc/readom/blob/1ff87b9/docs/design/release-build.md).
+are in the Android build notes under [docs/BUILD.md](../docs/BUILD.md).
 
 ## How this code is tested
 

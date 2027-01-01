@@ -1,0 +1,15 @@
+# Device-private inputs, generated binaries and local build outputs.
+/byod/
+/build/
+/base-rootfs/
+/menu-images/
+/phase0-backup/
+/tests/test_bootmenu
+/selector-uImage.bin
+/rootfs.cpio.gz
+/env-*.bin
+/SHA256SUMS.*
+/build-manifest.txt
+/overlap-check.txt
+/config-check.txt
+/make-test-*.log

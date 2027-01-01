@@ -1,0 +1,110 @@
+# Oasis 1 직접 듀얼 부트 선택기 (실험적)
+
+English: [DUALBOOT.en.md](DUALBOOT.en.md)
+
+## 범위와 상태
+
+이 문서는 Kindle Oasis 1(8세대, 코드네임 `duet`, 펌웨어 5.16.2.1.1)에서 진행한 직접 듀얼 부트 선택기 실험을 설명합니다. 기존 diag raw 슬롯에 Linux 6.12 선택기 커널을 넣고, 5초 터치 메뉴로 Android 17과 순정 KindleOS를 선택합니다. 참고 소스는 [boot/selector/](../boot/selector/README.md)에 있습니다.
+
+- **공개 릴리스/설치 경로에는 포함되지 않습니다.** `Android17-Duet.sh`와 v17.0.0 릴리스는 여전히 순정 커널에서 핸드오프하는 기존 방식을 사용합니다. 이 선택기는 개발 기기의 로컬 Android 17 BYOD 이미지와 로컬 preinit rootfs로 실기 검증했으며, 공개 트리에는 설치 스크립트나 이미지가 없습니다.
+- **부트 영역을 기록합니다.** diag raw 슬롯과 `boot1`의 U-Boot 환경을 수정하고, `boot0`는 U-Boot의 IDME 임시 업데이트 경로를 통해서만 건드립니다. 세 영역 모두 백업이 필수입니다.
+- **Wi-Fi SSH 복구가 항상 가능한 것은 아닙니다.** 선택기 커널이 `/init` 실행 전에 멈추거나 panic하면 초기 IDME 보호와 Wi-Fi/SSH가 모두 동작하지 않습니다. 이 경우 물리적 부트 영역 복구 수단이 필요합니다.
+
+## 슬롯 배치
+
+| 위치 | 내용 | 이 작업에서 변경 |
+|---|---|---|
+| raw user `0x041000` | 순정 KindleOS 커널 `Linux-3.0.35-lab126` | 아니오 |
+| raw user `0x0E41000` (14 MiB diag 슬롯) | 선택기 커널 + 내장 initramfs (Android 17 커널 포함) | 예, 백업 후 |
+| raw user `0x3F000..0x403FF` | U-Boot IDME 임시 업데이트 영역 (5 KiB) | 예, 선택기가 기록/삭제 |
+| `boot0` `0x5E000..0x5F3FF` | IDME 블록, `+0x1000`에 bootmode | U-Boot가 임시 업데이트를 소비할 때만 |
+| `boot1` `0x30000..0x303FF` | 1024바이트 U-Boot 저장 환경 | 예, 단계별 기록 |
+| `0x2000000` 이후 파티션 | KindleOS rootfs와 사용자 저장소 FAT | 아니오 |
+
+선택기 이미지는 `zImage + imx6sl-duet.dtb`를 payload로 갖는 비압축 legacy ARM uImage이며 load/entry 주소는 `0x82000000`입니다. 순정 부트로더는 `bootm` 인자가 `0x01000000` 미만이면 raw user에서 14 MiB를 `0x80800000`으로 읽습니다. `0x82000000`에 두면 `0x80008000`부터 전개되는 커널/DTB와 원본 복사 영역이 겹치지 않습니다.
+
+## 부팅 흐름
+
+정상 부팅의 U-Boot `bootcmd`는 `run bootcmd_FB; bootm 0xE41000; bootm 0x41000`입니다. 첫 명령은 순정 SBIOS/FBIOS 초기화를 유지하고, 두 번째가 선택기를 부팅하며, 세 번째가 선택기 uImage 로드 실패 시 순정 커널로 돌아가는 fallback입니다.
+
+1. 선택기 커널은 강제 내장 cmdline과 내장 initramfs로 시작합니다. `/init` 초기에는 EPDC, Wi-Fi, 메뉴보다 먼저 IDME 임시 영역에 `bootmode=diags`를 기록해 비상 보호를 걸어 둡니다.
+2. bootmenu가 성공하면 선택 결과를 사용자 저장소 FAT의 `/kus/boot-last`에 저장하고, Android 경로에서는 임시 업데이트를 지웁니다.
+3. Android 17 경로에서는 기존 preinit이 EPDC, Wi-Fi(로컬 rootfs에 자격증명이 있는 경우), SSH를 준비하고 `system.img`, `vendor.img`, `data.img`를 매핑한 뒤 같은 커널 부팅 안에서 Android init으로 넘어갑니다. 공개 레이아웃 `/kus/android17`을 사용하고, 없으면 기존 `/kus/android11`을 사용합니다.
+4. 순정 KindleOS를 고르면 `diags` 임시 보호를 유지한 채 `reboot(2)`로 재부팅합니다. U-Boot가 임시 블록을 소비하고 `bootcmd_diags`(`idme bootmode main; bootm 0x41000`)로 순정 커널을 실행합니다.
+5. 메뉴나 디스플레이가 실패하면 init이 초기 보호를 유지한 채 재부팅해 `bootcmd_diags`로 순정 KindleOS에 복귀합니다.
+
+### 선택 메뉴 동작
+
+- 두 이미지는 1072x1448, 8비트 luma, 1088바이트 stride입니다. 왼쪽 절반(`x < 536`)은 Android 17, 오른쪽 절반(`x >= 536`)은 KindleOS입니다.
+- 강조 항목은 `/kus/boot-last`에서 읽습니다. 없음/읽기 실패/손상/알 수 없는 값은 Android 17로 처리합니다. 타이머는 첫 이미지 표시 후 5초입니다.
+- 터치 장치는 고정 이벤트 번호 대신 evdev 이름(`cyttsp4`)으로 찾습니다. 메뉴가 열릴 때 이미 눌린 터치는 놓을 때까지 무시해 이전 터치가 오선택을 일으키지 않게 합니다.
+- 새 접촉은 좌표가 포함된 첫 프레임에서 즉시 선택하며, 이미 강조된 항목도 즉시 확정합니다. 기존 접촉의 이동은 다시 선택하지 않습니다.
+- 결과는 `/tmp/boot-choice`에 원자적으로 기록됩니다. 메뉴 오류 시 비정상 종료하고init이 KindleOS fallback을 수행합니다.
+
+### U-Boot 환경 단계
+
+저장 환경 블록은 CRC32와 1020바이트 `key=value` 문자열입니다. 유효한 저장 블록은 내장 환경과 병합되지 않고 전체를 대체하므로, 752바이트 기본 환경 전체를 기준으로 두 부트 명령만 치환합니다.
+
+| 단계 | `bootcmd` | `bootcmd_diags` | 목적 |
+|---|---|---|---|
+| sleep 확인 | `run bootcmd_FB; sleep 8; bootm 0x41000` | `run bootcmd_FB; bootm 0xE41000` | 저장 환경이 실제 적용되는지 확인 |
+| A | `run bootcmd_FB; bootm 0x41000` | `run bootcmd_FB; idme bootmode main; bootm 0xE41000` | 선택기 일회성 검증, 평상시는 순정 유지 |
+| B | `run bootcmd_FB; bootm 0x41000` | `run bootcmd_FB; idme bootmode main; bootm 0x41000` | diag 경로의 bootmode 복원과 순정 부팅 확인 |
+| C | `run bootcmd_FB; bootm 0xE41000; bootm 0x41000` | `run bootcmd_FB; idme bootmode main; bootm 0x41000` | 최종 선택기 우선 부팅 |
+
+## 안전 게이트와 검증 결과
+
+실기 검증은 쓰기 전 백업, 단계별 게이트, Wi-Fi SSH와 해시 readback으로 진행했습니다.
+
+| 게이트 | 확인 내용 | 결과 |
+|---|---|---|
+| 0 | 깨끗한 순정 부팅, `boot0`·`boot1`·user 앞 32 MiB·14 MiB diag 슬롯 백업과 SHA 일치 | 통과 |
+| 1 | 로컬 도구/메뉴/파형, 호스트 로직 테스트, IDME dry-run 바이트 diff | 통과 |
+| 2 | 선택기 커널 빌드, 설정 게이트, 크기/주소/CRC 게이트, 핸드오프 사전 검증 | 통과 |
+| 3 | diag 슬롯 기록, 정확한 길이 readback SHA와 `mkimage -l` CRC 확인 | 통과 |
+| 4 | IDME 무변경 업데이트, sleep 환경, Stage A/B/C, 메뉴 경로, 손상된 `boot-last`, 실패 fallback | 통과 |
+
+실기 최종 상태는 diag 슬롯의 선택기 readback 일치, `boot1` Stage C 환경, `boot0` 원본 해시 유지, IDME 임시 영역 0, `boot-last=android17`, Android 17 부팅과 SSH 접속 가능이었습니다. 초기 검증은 개발 기기의 로컬 preinit/디버그 rootfs와 로컬 Android 17 이미지로 수행했고, 공개 소스에서는 경로를 공개 레이아웃에 맞게 조정했습니다.
+
+## 복구와 남은 위험
+
+| 실패 | 동작/복구 |
+|---|---|
+| uImage 로드/CRC 실패 | U-Boot가 다음 `bootm 0x41000`을 실행해 순정 KindleOS 부팅 |
+| `/init` 이후 메뉴/화면/터치 실패 | 초기 IDME 보호 유지, 재부팅 시 `bootcmd_diags`로 순정 복귀 |
+| Android 부팅 실패 | 재설정 시 선택기로 복귀, KindleOS 선택 또는 5초 초과 |
+| KindleOS 선택 | `bootcmd_diags`가 bootmode를 `main`으로 되돌려 다음 전원 인가 때 다시 선택기 표시 |
+| `boot-last` 없음/손상 | Android 17 기본 선택 후 다음 메뉴 완료 시 재기록 |
+| `/init` 전 선택기 커널 hang | 초기 보호와 SSH 불가, 물리적 부트 영역 복구만 가능 |
+
+백업은 기기 사용자 저장소와 기기 외부의 개인 보관소에 유지합니다. `boot1`만 복원하면 U-Boot가 내장 순정 환경으로 돌아가고, 14 MiB diag 슬롯을 복원하면 이전 `Linux-4.9-gondor` 이미지로 돌아갑니다.
+
+## 공개 트리 경계
+
+공개 저장소에는 선택기 소스와 문서만 있습니다. 다음은 포함하지 않으며 커밋하면 안 됩니다.
+
+- 패널 웨이브폼, Broadcom Wi-Fi/Bluetooth 펌웨어/NVRAM/HCD, Wi-Fi 자격증명, SSH 호스트/인증 키
+- `boot0`, `boot1`, raw user 백업, 이전 diag 슬롯, 생성된 initramfs/rootfs, 빌드된 uImage
+- 기기 시리얼/MAC, 사설 네트워크 이름/주소, 사용자의 Android `system.img`/`vendor.img`/`data.img`
+
+공개 `init.selector`는 개인 Wi-Fi 자동 연결 블록을 제거한 버전이며, Wi-Fi SSH 복구를 쓰려면 사용자가 자신의 로컬 rootfs에 `wpa_supplicant`, `wpa_cli`, `dropbear`, `wpa.conf`, authorized keys를 넣어야 합니다. 공개 v17.0.0 릴리스에는 이런 자격증명이 없습니다.
+
+## 실기에서 확인한 구현 함정
+
+1. **순정 `idme`는 `-d`가 필요합니다.** 이 펌웨어에서 `/usr/sbin/idme --bootmode diags`는 usage만 출력하고 rc=0으로 끝나며 쓰지 않습니다. 실제 명령은 `/usr/sbin/idme -d --bootmode diags`입니다.
+2. **IDME helper는 커널 3.0.35에서도 실행돼야 합니다.** glibc 2.35 정적 바이너리는 `FATAL: kernel too old`로 중단됩니다. `idme-set-bootmode`/`idme-clear-update`는 musl 정적 도구로 빌드해 순정 KindleOS와 선택기 양쪽에서 동작합니다.
+3. **핸드오프 모듈은 8 MiB 초과 커널을 거부합니다.** 내장 initramfs가 포함된 선택기 uImage는 이 한도를 넘으므로, 사전 검증은 같은 설정에서 내장 initramfs만 뺀 테스트 커널과 외부 테스트 initrd로 수행했고 실제 U-Boot `bootm` 경로는 Stage A에서 검증했습니다.
+4. **uImage는 디스크와 RAM 창을 동시에 만족해야 합니다.** 14 MiB diag 슬롯은 `0x1C41000`에서 끝나 `0x2000000`의 파티션 1 앞에 있고, 전개된 `Image`+DTB는 `0x82000000` load 주소 앞에서 끝나야 합니다. 빌드 게이트가 두 조건과 uImage 헤더/데이터 CRC를 확인합니다.
+5. **직접 부팅에 미해결 지연이 있습니다.** U-Boot가 선택기를 직접 부팅한 실측에서 재부팅 명령부터 SSH 포트 열림까지가 선택기 내부 커널 시간보다 훨씬 길었습니다(약 150–200초 vs 커널 시작→핸드오프 약 26초). 선택적 스플래시 이미지를 제거해도 변화가 없었고 원인은 아직 찾지 못했습니다.
+
+## 후속 항목
+
+- 직접 부팅 wall-clock 지연을 U-Boot 로드/CRC/압축 해제/진입 단계별로 측정해 줄입니다.
+- 최종 메뉴에서 실제 손가락 터치 1회와 Android 전원 끄기/켜기를 육안 확인합니다. 자동 검증은 uinput 터치, 타임아웃, 손상된 `boot-last` 경로를 다룹니다.
+- 선택기 커널/initramfs를 바꿀 때마다 Stage A 일회성 검증을 거치고, Stage C 상태에서 선택기 슬롯을 바로 덮어쓰지 않습니다.
+- 메뉴 전에 최대 절전 복원 이미지를 감지할지 결정합니다. 현재 구현에는 없습니다.
+- 공개 설치 기능으로 만들려면 BYOD 데이터를 설치/부팅 시 추출하는 흐름과 이미지 제공 방식을 별도로 설계합니다.
+
+## 소스와 빌드
+
+구현은 [boot/selector/](../boot/selector/README.md)에 있습니다. `build-tools.sh`는 호스트 테스트와 정적 도구를 빌드하고, `build-selector.sh`는 rootfs·커널·uImage와 설정/메모리 게이트를 실행하며, `make-env.py`는 로컬 `boot0` 백업에서 각 단계 환경을 만듭니다. 공개 Android 17 런처 빌드는 [docs/BUILD.md](BUILD.md), `scripts/local-a17/a17-launcher-public.sh`를 참고하세요. 기기에서 수정하기 전에 백업과 게이트를 먼저 재현해야 합니다.
