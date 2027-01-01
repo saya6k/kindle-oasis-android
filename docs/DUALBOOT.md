@@ -66,6 +66,7 @@ English: [DUALBOOT.en.md](DUALBOOT.en.md)
 
 실기 최종 상태는 diag 슬롯의 선택기 readback 일치, `boot1` Stage C 환경, `boot0` 원본 해시 유지, IDME 임시 영역 0, `boot-last=android17`, Android 17 부팅과 SSH 접속 가능이었습니다. 초기 검증은 개발 기기의 로컬 preinit/디버그 rootfs와 로컬 Android 17 이미지로 수행했고, 공개 소스에서는 경로를 공개 레이아웃에 맞게 조정했습니다.
 
+직접 U-Boot 부팅에서 PMIC EPDC VCOM 값이 0으로 남아 패널이 흐려지는 문제도 확인해, selector init이 BYOD `/etc/epdc-vcom`을 읽어 VCOM 레벨을 기록하도록 수정했고 실기에서 순정 KindleOS와 같은 값이 설정되는 것을 확인했습니다.
 공개 저장소의 `boot/selector/` 소스와 로컬 전용 입력으로 다시 빌드한 이미지로도 같은 절차를 실기에서 재현했습니다. `device-tools.sh`로 백업·diag 슬롯 기록·readback 검증·Stage A 일회성 부팅·KindleOS 복귀·Stage C 최종 부팅을 수행했고, `boot-last=kindleos` 경로로 KindleOS 선택과 재진입도 확인했습니다. 각 단계에서 `boot0` 원본 해시 유지, IDME 임시 영역 0, `boot1` 환경 해시 일치, Android 17 부팅과 Wi-Fi SSH 접속을 확인했습니다.
 
 ## 공개 소스로 듀얼부트 재현하기
@@ -138,6 +139,8 @@ English: [DUALBOOT.en.md](DUALBOOT.en.md)
 3. **핸드오프 모듈은 8 MiB 초과 커널을 거부합니다.** 내장 initramfs가 포함된 선택기 uImage는 이 한도를 넘으므로, 사전 검증은 같은 설정에서 내장 initramfs만 뺀 테스트 커널과 외부 테스트 initrd로 수행했고 실제 U-Boot `bootm` 경로는 Stage A에서 검증했습니다.
 4. **uImage는 디스크와 RAM 창을 동시에 만족해야 합니다.** 14 MiB diag 슬롯은 `0x1C41000`에서 끝나 `0x2000000`의 파티션 1 앞에 있고, 전개된 `Image`+DTB는 `0x82000000` load 주소 앞에서 끝나야 합니다. 빌드 게이트가 두 조건과 uImage 헤더/데이터 CRC를 확인합니다.
 5. **직접 부팅에 미해결 지연이 있습니다.** U-Boot가 선택기를 직접 부팅한 실측에서 재부팅 명령부터 SSH 포트 열림까지가 선택기 내부 커널 시간보다 훨씬 길었습니다(약 150–200초 vs 커널 시작→핸드오프 약 26초). 선택적 스플래시 이미지를 제거해도 변화가 없었고 원인은 아직 찾지 못했습니다.
+
+6. **직접 부팅에서는 EPDC VCOM 캘리브레이션이 빠집니다.** 기존 handoff 경로는 KindleOS가 PMIC에 설정해 둔 VCOM 전압을 이어받지만, U-Boot에서 selector를 직접 부팅하면 PMIC VCOM 코드가 0으로 남아 화면이 흐려집니다. selector init은 BYOD `/etc/epdc-vcom`(stock KindleOS의 `max77696-vcom` regulator microvolts ÷ 9985, 0..511)을 읽어 EPDVCOM(0x64)/EPDVCOMR(0xb4 bit0)을 기록해야 합니다. 이 값은 기기별 데이터이므로 공개 저장소에 넣지 않습니다.
 
 ## 후속 항목
 

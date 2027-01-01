@@ -63,6 +63,12 @@ install -m 0600 "$SEL/byod/nvram.txt" "$R/firmware/image/brcm/brcmfmac43430-sdio
 install -m 0600 "$SEL/byod/fw_bcmdhd_sr.bin" "$R/firmware/image/brcm/brcmfmac43430-sdio.bin"
 install -m 0600 "$SEL/byod/BCM4343A1_001.002.009.0152.0517.hcd" \
 	"$R/firmware/image/brcm/BCM4343A1_001.002.009.0152.0517.hcd"
+if [ -f "$SEL/byod/epdc-vcom" ]; then
+	install -m 0600 "$SEL/byod/epdc-vcom" "$R/etc/epdc-vcom"
+else
+	echo "WARNING: byod/epdc-vcom missing; direct boot will leave PMIC VCOM unset" >&2
+	rm -f "$R/etc/epdc-vcom"
+fi
 install -m 0755 "$SEL/init.selector" "$R/init"
 
 # The rootfs must not carry test residue or the running device's /init.

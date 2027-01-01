@@ -111,6 +111,10 @@ area, `boot-last=android17`, and Android 17 booted with SSH reachable. The
 initial verification used the developer's local preinit/debug rootfs and local
 Android 17 images; the public source adapts the paths to the public layout.
 
+A direct U-Boot boot also left the PMIC EPDC VCOM level at 0 and made the
+panel look faded. Selector init now reads the BYOD `/etc/epdc-vcom` and
+programs the VCOM level; on the device it matched the value set by stock
+KindleOS.
 The same procedure was reproduced on the device with an image rebuilt from the
 public `boot/selector/` sources and local private inputs. `device-tools.sh`
 performed backup, diag-slot write and readback verification, the one-shot
@@ -226,6 +230,8 @@ v17.0.0 release has no such credentials.
    the selector's internal kernel timestamps (about 150-200 seconds versus about
    26 seconds from kernel start to handoff). Removing optional splash images
    did not change it. The cause is still unknown.
+
+6. **A direct boot misses the EPDC VCOM calibration.** The old handoff path inherits the PMIC VCOM voltage that KindleOS programmed, but booting the selector directly from U-Boot leaves the PMIC VCOM code at 0 and the panel looks faded. Selector init must read the BYOD `/etc/epdc-vcom` (the stock KindleOS `max77696-vcom` regulator microvolts divided by 9985, 0..511) and program EPDVCOM (0x64) and EPDVCOMR (0xb4 bit 0). This value is device-specific and is not part of the public tree.
 
 ## Open items
 

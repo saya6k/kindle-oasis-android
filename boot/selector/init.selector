@@ -48,6 +48,45 @@ restore 0x8c 0x87 0x9b
 restore 0x82 0x00 0x38
 k "$(cat /tmp/pmic.log 2>/dev/null | tr '\n' ' ')"
 
+# ---- EPDC VCOM calibration (BYOD) ---------------------------------------
+# The 6.12 duet driver leaves the PMIC EPDC VCOM level untouched because the
+# stock handoff runs after KindleOS programmed it. A direct U-Boot selector
+# boot never runs KindleOS, so the PMIC can come up with VCOM code 0 (no
+# bias) and the panel looks faded. /etc/epdc-vcom is a private BYOD file with
+# the 9-bit PMIC code (decimal or 0x hex, 0..511). It is not in this tree.
+epdc_vcom_apply() {
+	V=/etc/epdc-vcom
+	if [ ! -s "$V" ]; then
+		k "EPDC: /etc/epdc-vcom missing; VCOM left as PMIC"
+		return 0
+	fi
+	code=$(tr -d ' \t\r\n' < "$V")
+	case "$code" in
+	'') k "EPDC: empty /etc/epdc-vcom"; return 0 ;;
+	0x*|0X*)
+		hex=${code#??}
+		case "$hex" in ''|*[!0-9a-fA-F]*) k "EPDC: bad /etc/epdc-vcom '$code'"; return 0 ;; esac
+		code=$((code))
+		;;
+	*[!0-9]*) k "EPDC: bad /etc/epdc-vcom '$code'"; return 0 ;;
+	*) code=$((code)) ;;
+	esac
+	[ "$code" -ge 0 ] && [ "$code" -le 511 ] || { k "EPDC: VCOM code out of range $code"; return 0; }
+	lo=$((code & 0xff))
+	hi=$(( (code >> 8) & 1 ))
+	old_hi=$(i2cget -f -y 0 0x3c 0xb4 2>/dev/null)
+	i2cset -f -y 0 0x3c 0x64 "$lo" || { k "EPDC: VCOM low write failed"; return 1; }
+	if [ -n "$old_hi" ]; then
+		new_hi=$(( (old_hi & 0xfe) | hi ))
+	else
+		new_hi=$hi
+	fi
+	i2cset -f -y 0 0x3c 0xb4 "$new_hi" || { k "EPDC: VCOM high write failed"; return 1; }
+	k "EPDC: VCOM code=$code programmed lo=$lo hi=$hi reg_b4=$new_hi"
+	return 0
+}
+epdc_vcom_apply || k "EPDC: VCOM calibration failed"
+
 # ---- EPDC waveform setup (synchronous, before the menu) ----------------
 epdc_setup() {
 	u32() { od -An -tu4 -j"$2" -N4 "$1" | tr -d ' '; }

@@ -37,6 +37,14 @@ Create these next to the scripts or point the build variables at them:
 - `byod/waveform.duet.gz`, `byod/nvram.txt`, `byod/fw_bcmdhd_sr.bin` and
   `byod/BCM4343A1_001.002.009.0152.0517.hcd`, extracted from the owner's
   device or stock rootfs;
+- `byod/epdc-vcom`, the panel's PMIC VCOM calibration code (0..511, decimal
+  or `0x` hex), required for a direct U-Boot boot: the 6.12 driver leaves the
+  PMIC VCOM level as stock KindleOS programmed it, and a cold direct boot
+  otherwise runs with VCOM=0 and a faded panel. To extract it on stock
+  KindleOS, read the `max77696-vcom` regulator's `microvolts` (it equals the
+  code times 9985) and write `microvolts / 9985` to this file;
+  `i2cget -f -y 0 0x3c 0x64` and bit 0 of `0x3c 0xb4` contain the same 9-bit
+  code;
 - a base initramfs rootfs assembled from the public Android 17 launcher tools
   (`scripts/local-a17/a17-launcher-public.sh` shows the public pieces) plus
   locally supplied `wpa_supplicant`, `wpa_cli`, `dropbearmulti`, `/etc/wpa.conf`
