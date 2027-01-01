@@ -1,0 +1,156 @@
+From 46504a8698344d56efe278d62f667701349486aa Mon Sep 17 00:00:00 2001
+From: saya6k <saya6k@users.noreply.github.com>
+Date: Thu, 31 Dec 2026 13:40:25 +0000
+Subject: [PATCH 26/33] duet: enable imx6sl busfreq (opt-in at boot) and wire
+ sdhci/hibernation hooks
+
+---
+ arch/arm/boot/dts/nxp/imx/imx6sl-duet.dts |  4 ----
+ arch/arm/mach-imx/Kconfig                 |  1 +
+ arch/arm/mach-imx/busfreq-imx.c           | 18 ++++++++++++------
+ drivers/mmc/host/sdhci-esdhc-imx.c        | 12 ++++++++++++
+ 4 files changed, 25 insertions(+), 10 deletions(-)
+
+diff --git a/arch/arm/boot/dts/nxp/imx/imx6sl-duet.dts b/arch/arm/boot/dts/nxp/imx/imx6sl-duet.dts
+index d5a78732d..6e422b9be 100644
+--- a/arch/arm/boot/dts/nxp/imx/imx6sl-duet.dts
++++ b/arch/arm/boot/dts/nxp/imx/imx6sl-duet.dts
+@@ -127,10 +127,6 @@ ramoops@8fff0000 {
+ 		};
+ 	};
+ 
+-	soc {
+-		/delete-node/ busfreq;
+-	};
+-
+ 	/*
+ 	 * BCM4343W on USDHC3: WL_REG_ON is GPIO2_15 (LCD_CLK pad), high = on
+ 	 * (stock mx6_wario_gpio.c brcm_gpio_wifi_power_enable).
+diff --git a/arch/arm/mach-imx/Kconfig b/arch/arm/mach-imx/Kconfig
+index 4dc5bce35..e7dec42bf 100644
+--- a/arch/arm/mach-imx/Kconfig
++++ b/arch/arm/mach-imx/Kconfig
+@@ -167,6 +167,7 @@ config SOC_IMX6SL
+ 	bool "i.MX6 SoloLite support"
+ 	select ARM_ERRATA_754322
+ 	select ARM_ERRATA_775420
++	select HAVE_IMX_BUSFREQ
+ 	select PINCTRL_IMX6SL
+ 	select SOC_IMX6
+ 
+diff --git a/arch/arm/mach-imx/busfreq-imx.c b/arch/arm/mach-imx/busfreq-imx.c
+index 5a427d5e1..6d59a4548 100644
+--- a/arch/arm/mach-imx/busfreq-imx.c
++++ b/arch/arm/mach-imx/busfreq-imx.c
+@@ -63,6 +63,9 @@ static bool cancel_reduce_bus_freq;
+ static struct device *busfreq_dev;
+ static int busfreq_suspended;
+ static int bus_freq_scaling_is_active;
++static bool default_enable;
++module_param(default_enable, bool, 0444);
++MODULE_PARM_DESC(default_enable, "Enable busfreq scaling at boot (default: false)");
+ static int high_bus_count, med_bus_count, audio_bus_count, low_bus_count;
+ static unsigned int ddr_low_rate;
+ static int cur_bus_freq_mode;
+@@ -1041,13 +1044,15 @@ static int bus_freq_pm_notify(struct notifier_block *nb, unsigned long event,
+ {
+ 	mutex_lock(&bus_freq_mutex);
+ 
+-	if (event == PM_SUSPEND_PREPARE) {
++	if (event == PM_SUSPEND_PREPARE || event == PM_HIBERNATION_PREPARE ||
++	    event == PM_RESTORE_PREPARE) {
+ 		if (cpu_is_imx7d() && imx_src_is_m4_enabled())
+ 			imx_mu_lpm_ready(false);
+ 		high_bus_count++;
+ 		set_high_bus_freq(1);
+ 		busfreq_suspended = 1;
+-	} else if (event == PM_POST_SUSPEND) {
++	} else if (event == PM_POST_SUSPEND || event == PM_POST_HIBERNATION ||
++		   event == PM_POST_RESTORE) {
+ 		busfreq_suspended = 0;
+ 		high_bus_count--;
+ 		if (cpu_is_imx7d() && imx_src_is_m4_enabled())
+@@ -1256,7 +1261,7 @@ static int busfreq_probe(struct platform_device *pdev)
+ 	ultra_low_bus_freq_mode = 0;
+ 	cur_bus_freq_mode = BUS_FREQ_HIGH;
+ 
+-	bus_freq_scaling_is_active = 1;
++	bus_freq_scaling_is_active = default_enable ? 1 : 0;
+ 	bus_freq_scaling_initialized = 1;
+ 
+ 	ddr_low_rate = LPAPM_CLK;
+@@ -1266,9 +1271,10 @@ static int busfreq_probe(struct platform_device *pdev)
+ 	register_pm_notifier(&imx_bus_freq_pm_notifier);
+ 	register_reboot_notifier(&imx_busfreq_reboot_notifier);
+ 
+-	/* enter low bus mode if no high speed device enabled */
+-	schedule_delayed_work(&bus_freq_daemon,
+-		msecs_to_jiffies(20000));
++	/* enter low bus mode if enabled at boot and no high speed device is active */
++	if (default_enable)
++		schedule_delayed_work(&bus_freq_daemon,
++			msecs_to_jiffies(20000));
+ 
+ 	/*
+ 	 * Need to make sure to an entry for the ddr freq change code
+diff --git a/drivers/mmc/host/sdhci-esdhc-imx.c b/drivers/mmc/host/sdhci-esdhc-imx.c
+index 03299c2cd..66f2427b7 100644
+--- a/drivers/mmc/host/sdhci-esdhc-imx.c
++++ b/drivers/mmc/host/sdhci-esdhc-imx.c
+@@ -24,6 +24,7 @@
+ #include <linux/of.h>
+ #include <linux/platform_device.h>
+ #include <linux/pinctrl/consumer.h>
++#include <linux/busfreq-imx.h>
+ #include <linux/pm_runtime.h>
+ #include "sdhci-cqhci.h"
+ #include "sdhci-pltfm.h"
+@@ -1836,6 +1837,9 @@ static int sdhci_esdhc_imx_probe(struct platform_device *pdev)
+ 			(host->mmc->pm_caps & MMC_PM_WAKE_SDIO_IRQ))
+ 		device_set_wakeup_capable(&pdev->dev, true);
+ 
++#ifdef CONFIG_PM
++	request_bus_freq(BUS_FREQ_HIGH);
++#endif
+ 	pm_runtime_set_active(&pdev->dev);
+ 	pm_runtime_set_autosuspend_delay(&pdev->dev, 50);
+ 	pm_runtime_use_autosuspend(&pdev->dev);
+@@ -1868,6 +1872,9 @@ static void sdhci_esdhc_imx_remove(struct platform_device *pdev)
+ 	dead = (readl(host->ioaddr + SDHCI_INT_STATUS) == 0xffffffff);
+ 	pm_runtime_disable(&pdev->dev);
+ 	pm_runtime_put_noidle(&pdev->dev);
++#ifdef CONFIG_PM
++	release_bus_freq(BUS_FREQ_HIGH);
++#endif
+ 
+ 	sdhci_remove_host(host, dead);
+ 
+@@ -1973,6 +1980,8 @@ static int sdhci_esdhc_runtime_suspend(struct device *dev)
+ 	if (imx_data->socdata->flags & ESDHC_FLAG_PMQOS)
+ 		cpu_latency_qos_remove_request(&imx_data->pm_qos_req);
+ 
++	release_bus_freq(BUS_FREQ_HIGH);
++
+ 	return ret;
+ }
+ 
+@@ -1983,6 +1992,8 @@ static int sdhci_esdhc_runtime_resume(struct device *dev)
+ 	struct pltfm_imx_data *imx_data = sdhci_pltfm_priv(pltfm_host);
+ 	int err;
+ 
++	request_bus_freq(BUS_FREQ_HIGH);
++
+ 	if (imx_data->socdata->flags & ESDHC_FLAG_PMQOS)
+ 		cpu_latency_qos_add_request(&imx_data->pm_qos_req, 0);
+ 
+@@ -2021,6 +2032,7 @@ static int sdhci_esdhc_runtime_resume(struct device *dev)
+ remove_pm_qos_request:
+ 	if (imx_data->socdata->flags & ESDHC_FLAG_PMQOS)
+ 		cpu_latency_qos_remove_request(&imx_data->pm_qos_req);
++	release_bus_freq(BUS_FREQ_HIGH);
+ 	return err;
+ }
+ #endif
+-- 
+2.34.1
+

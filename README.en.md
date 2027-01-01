@@ -6,7 +6,7 @@ An unofficial personal port that boots Android 11 (AOSP 11) on the Kindle Oasis 
 
 Korean: [README.md](README.md)
 
-Latest release: [v1.3.1](https://github.com/saya6k/kindle-oasis-android/releases/tag/v1.3.1) — launcher-only (`Android11-Duet.sh`) update on top of the device-verified v1.3.0 Android 11 base. Fixes the cover 5 V boost staying on during sleep after the main cell is full (confirmed over ~8 hours of standby with automatic boost OFF at 100% and ~1.9 mA sleep drain) and speeds up clean-room REAGL scanning ~1.9x on text pages (verified with the same kernel commits on Android 17: `t_wb` 48/48 and ~8h standby). v1.3.0 was booted and verified on device. Adds a clean-room REAGL implementation as the default in balanced mode and a 4-level greyscale waveform (DU4) in fast mode, keeps the waveform when EPDC updates overlap, stops holding the `fb_info` lock while waiting for an update, switches cover-to-body charging through PMIC GPIO1 with low-voltage feed, and reports the body battery level on its own (including on the sleep screen). When upgrading from v1.2.x, replace both `documents/Android11-Duet.sh` and `android11/vendor.img`. v1.2.2 brought the deep-sleep drain down to the stock level (about 2.1 mA measured on Android 17 vs 2.0 mA on KindleOS). v1.2.1 fixed the charge light staying on after an unplug when Android was started on the charger. v1.2.0 brought back improvements from the Android 17 port (sleeping touch controller, motion-only rotation sensor, ghosting cleanup, more free memory). v1.1.2 charges the main battery at the stock 133 mA. v1.1.1 fixed the fuel gauge misconfiguration, and v1.1.0 moved the kernel to Linux 6.12.123 (deep sleep, woken by the power key or the cover).
+Latest release: [v1.4.0](https://github.com/saya6k/kindle-oasis-android/releases/tag/v1.4.0) — turns on imx6sl **busfreq by default** in the Linux 6.12 kernel, lowering DDR/AHB/periph clocks to 24 MHz while the screen is idle during reading (coordinated with CPUFreq transitions, Wi-Fi runtime PM and PxP DMA; transition logs quieted). On screen pages, mid-grey manga/illustration pages (20%+) are promoted to GC16 automatically, and ghosting debt is charged only to the 128px tiles that actually changed (grey tiles twice), reducing unnecessary full refreshes. The kernel also includes swsusp hibernation freeze/poweroff/restore callbacks for the duet drivers. When upgrading from v1.3.x, replace both `documents/Android11-Duet.sh` and `android11/vendor.img` (`system.img` and `data.img` are unchanged from v1.3.0). v1.3.1 fixed cover 5 V boost off in sleep and sped up REAGL scanning; v1.3.0 added clean-room REAGL, DU4, overlap waveform retention, cover-to-body charging control and body-only battery reporting; v1.2.2 brought deep-sleep drain down to the stock level (~2.1 mA).
 
 **On v1.1.0 or v1.1.1, move to v1.1.2 or later.** Those versions charge the main battery with a 466 mA setting, above the stock 133 mA, which is hard on the battery. For v1.1.2 only `documents/Android11-Duet.sh` needs replacing; v1.2.0 needs `system.img` and `vendor.img` too. Until then, charge in KindleOS.
 
@@ -71,9 +71,9 @@ Kernel: Linux 6.12.123 (NXP `linux-imx` `lf-6.12.49-2.2.0` + linux-stable v6.12.
 
 | File | SHA-256 |
 |---|---|
-| `Android11-Duet.sh` | `8a504d7619adf513c91d8155c90fafd41d6ace87466b03941e0fa8b1ace17842` |
+| `Android11-Duet.sh` | `7bd9148a41c090e694ab9cb1d58c2de7863dc781e7b11be276d1723d31424ce9` |
 | `system.img` | `bc702e13d280c553c8b72d3e69d4dc0eb902f57223c88d300d2afc0eccea34c5` |
-| `vendor.img` | `e9c0b779b4960090dae002a3e2504527a83c5db4b6bc01389deca876b6dd2fcf` |
+| `vendor.img` | `f8b1f6801163951bd01628f286bfbe1d46f550ef4ea8dff2090151c62fc77c7c` |
 | `data.img` | `0a567be519ddbf85b5a8a159ce558a5aa063a0dd4816b02309888881b5e59864` |
 
 ## License

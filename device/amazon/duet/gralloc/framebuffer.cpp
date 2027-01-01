@@ -155,6 +155,10 @@ void readPolicy(Device* d) {
     property_get("debug.duet.epdc.exact", exact, mode == 0 ? "gc16" : reagl ? "reagl" : "gl16");
     policy.exact = !strcmp(exact, "gc16") ? duet::Waveform::Gc16
                  : !strcmp(exact, "reagl") ? duet::Waveform::Reagl : duet::Waveform::Gl16;
+    const bool autoManga = property_get_bool("persist.kindle.epd.auto_manga_gc16", true);
+    const int32_t greyPct = property_get_int32("debug.duet.epdc.grey_gc16_percent",
+                                               (mode >= 1 && mode <= 3 && autoManga) ? 20 : 0);
+    policy.greyGc16Percent = greyPct < 0 ? 0 : greyPct > 100 ? 100 : unsigned(greyPct);
     const int32_t autoRefresh = property_get_int32("sys.kindle.epd.auto_refresh_count", 10);
     const int32_t every = property_get_int32("debug.duet.epdc.full_every", autoRefresh);
     policy.fullEvery = every > 0 ? unsigned(every) : 0;
