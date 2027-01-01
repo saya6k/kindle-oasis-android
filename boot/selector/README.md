@@ -73,6 +73,17 @@ kernel with a forced built-in cmdline, appends the DTB, wraps it in a legacy
 uImage at load/entry `0x82000000`, and runs the config/overlap gates. It also
 prints environment presets from `make-env.py`.
 
+The build is deterministic by default: `SOURCE_DATE_EPOCH=0`,
+`KBUILD_BUILD_USER=builder` and `KBUILD_BUILD_HOST=kindle-oasis-build` are
+exported (override them if needed), rootfs mtimes are normalized before
+`cpio --reproducible`, `CONFIG_INITRAMFS_SOURCE` is relative to the output
+directory, and mkimage receives the same epoch. Two fresh builds in different
+workspace paths with the same private inputs and toolchain produced
+bit-identical `rootfs.cpio.gz` and `selector-uImage.bin` in verification.
+`build-tools.sh`, `gen-menu-images.py`, `make-waveform.py` and `make-env.py`
+also reproduced the same tool/menu/waveform/environment hashes on repeated
+runs.
+
 Before writing anything, read the design record's safety gates. In
 particular, verify the selector through the one-shot Stage A U-Boot
 environment before applying Stage C, and keep verified backups of `boot0`,

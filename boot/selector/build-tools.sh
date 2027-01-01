@@ -28,7 +28,7 @@ gcc -O2 -Wall -Wextra -Werror -I. bootmenu_logic.c tests/test_bootmenu.c \
 "$GCC" -static -Os -Wall -Wextra -Werror -idirafter "$KHDR" \
 	bootmenu.c bootmenu_logic.c -o build/bootmenu
 "$GCC" -static -Os -Wall -Wextra -Werror selector-reboot.c \
-	-o build/reboot-now
+	-o build/selector-reboot
 
 # ARM static: must also run on stock KindleOS 3.0.35 (musl)
 "$MUSL" -static -Os -Wall -Wextra -Werror idme-tools.c \
@@ -37,4 +37,4 @@ cp build/idme-set-bootmode build/idme-clear-update
 
 ls -la build
 sha256sum build/bootmenu build/idme-set-bootmode build/idme-clear-update \
-	build/reboot-now
+	build/selector-reboot

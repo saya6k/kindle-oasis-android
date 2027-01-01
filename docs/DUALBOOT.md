@@ -108,3 +108,5 @@ English: [DUALBOOT.en.md](DUALBOOT.en.md)
 ## 소스와 빌드
 
 구현은 [boot/selector/](../boot/selector/README.md)에 있습니다. `build-tools.sh`는 호스트 테스트와 정적 도구를 빌드하고, `build-selector.sh`는 rootfs·커널·uImage와 설정/메모리 게이트를 실행하며, `make-env.py`는 로컬 `boot0` 백업에서 각 단계 환경을 만듭니다. 공개 Android 17 런처 빌드는 [docs/BUILD.md](BUILD.md), `scripts/local-a17/a17-launcher-public.sh`를 참고하세요. 기기에서 수정하기 전에 백업과 게이트를 먼저 재현해야 합니다.
+
+`build-selector.sh`는 기본적으로 `SOURCE_DATE_EPOCH=0`, `KBUILD_BUILD_USER=builder`, `KBUILD_BUILD_HOST=kindle-oasis-build`를 사용하고, rootfs mtime 정규화·`cpio --reproducible`·출력 디렉터리 기준 상대 `CONFIG_INITRAMFS_SOURCE`·mkimage 타임스탬프 고정으로 재현 가능하게 빌드합니다. 서로 다른 작업 경로에서 같은 입력과 툴체인으로 두 번 새로 빌드했을 때 `rootfs.cpio.gz`와 `selector-uImage.bin`이 비트 단위로 동일했습니다. 타임스탬프나 빌드 식별자를 바꾸려면 `SOURCE_DATE_EPOCH` 또는 `KBUILD_BUILD_*`를 지정하세요.

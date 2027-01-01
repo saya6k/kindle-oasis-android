@@ -27,6 +27,13 @@ if [ "$MODE" != prod ]; then
 	exit 2
 fi
 
+# Reproducible build defaults. Override SOURCE_DATE_EPOCH, or the KBUILD_BUILD_*
+# variables, if you need a different fixed identity/timestamp.
+export SOURCE_DATE_EPOCH=${SOURCE_DATE_EPOCH:-0}
+export KBUILD_BUILD_TIMESTAMP=${KBUILD_BUILD_TIMESTAMP:-$(LC_ALL=C date -u -d "@$SOURCE_DATE_EPOCH")}
+export KBUILD_BUILD_USER=${KBUILD_BUILD_USER:-builder}
+export KBUILD_BUILD_HOST=${KBUILD_BUILD_HOST:-kindle-oasis-build}
+
 cd "$SEL"
 echo "== toolchain"
 "${CROSS}gcc" --version | head -1
@@ -65,7 +72,8 @@ grep -q 'idme-set-bootmode diags' "$R/init"
 sh -n "$R/init"
 find "$R" \( -type b -o -type c -o -type p -o -type s \) | grep . && { echo "unexpected special node in rootfs"; exit 1; } || true
 
-( cd "$R" && find . | LC_ALL=C sort | cpio -o -H newc --owner 0:0 --quiet ) \
+find "$R" -exec touch -h -d "@$SOURCE_DATE_EPOCH" {} +
+( cd "$R" && find . | LC_ALL=C sort | cpio -o -H newc --owner 0:0 --quiet --reproducible ) \
 	| gzip -9n > "$OUT/rootfs.cpio.gz"
 ( cd "$OUT" && zcat rootfs.cpio.gz | cpio -it > rootfs.list 2>/dev/null )
 ( cd "$OUT" && zcat rootfs.cpio.gz | cpio -itv > rootfs.listv 2>/dev/null )
@@ -87,10 +95,14 @@ scripts/config --file "$O/.config" --set-str CMDLINE "$CMDLINE"
 scripts/config --file "$O/.config" --disable CMDLINE_FROM_BOOTLOADER
 scripts/config --file "$O/.config" --disable CMDLINE_EXTEND
 scripts/config --file "$O/.config" --enable CMDLINE_FORCE
-scripts/config --file "$O/.config" --set-str INITRAMFS_SOURCE "$OUT/rootfs.cpio.gz"
+# Kbuild runs its recipes from the output directory, so use a path relative
+# to $O. This keeps the embedded CONFIG_INITRAMFS_SOURCE independent of the
+# absolute workspace path while still pointing at the generated archive.
+INITRAMFS_CFG=$(python3 -c 'import os,sys; print(os.path.relpath(sys.argv[1], sys.argv[2]))' "$OUT/rootfs.cpio.gz" "$O")
+scripts/config --file "$O/.config" --set-str INITRAMFS_SOURCE "$INITRAMFS_CFG"
 make O="$O" ARCH=arm CROSS_COMPILE=$CROSS olddefconfig > "$OUT/olddefconfig.log"
 python3 "$SEL/check-config.py" --old "$OLD_O/.config" --new "$O/.config" \
-	--cmdline "$CMDLINE" --initramfs "$OUT/rootfs.cpio.gz" | tee "$OUT/config-check.txt"
+	--cmdline "$CMDLINE" --initramfs "$INITRAMFS_CFG" | tee "$OUT/config-check.txt"
 cp "$O/.config" "$OUT/config.selector"
 
 echo "== kernel build"
@@ -103,8 +115,9 @@ ZIMAGE=$O/arch/arm/boot/zImage
 DTB=$O/arch/arm/boot/dts/nxp/imx/imx6sl-duet.dtb
 IMAGE=$O/arch/arm/boot/Image
 cat "$ZIMAGE" "$DTB" > "$OUT/zImage.dtb"
-mkimage -A arm -O linux -T kernel -C none -a 0x82000000 -e 0x82000000 \
-	-n "duet-boot-selector-6.12.123" -d "$OUT/zImage.dtb" "$OUT/selector-uImage.bin"
+SOURCE_DATE_EPOCH="$SOURCE_DATE_EPOCH" mkimage -A arm -O linux -T kernel -C none \
+	-a 0x82000000 -e 0x82000000 -n "duet-boot-selector-6.12.123" \
+	-d "$OUT/zImage.dtb" "$OUT/selector-uImage.bin"
 python3 "$SEL/check-overlap.py" --uimage "$OUT/selector-uImage.bin" \
 	--image "$IMAGE" --dtb "$DTB" --zimage "$ZIMAGE" --mkimage mkimage \
 	| tee "$OUT/overlap-check.txt"
@@ -127,7 +140,7 @@ done
 
 echo "== manifest"
 {
-	echo "date=$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+	echo "date=$(LC_ALL=C date -u -d "@$SOURCE_DATE_EPOCH" '+%Y-%m-%dT%H:%M:%SZ')"
 	echo "mode=prod"
 	echo "kernel_head=$HEAD"
 	echo "kernel_status_clean=yes"

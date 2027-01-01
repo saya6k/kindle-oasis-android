@@ -189,3 +189,12 @@ builds the rootfs, kernel and uImage and runs the config/memory gates;
 [BUILD.md](BUILD.md) and `scripts/local-a17/a17-launcher-public.sh` for the
 public Android 17 launcher build. Reproduce the backups and gates before
 changing anything on a device.
+
+`build-selector.sh` is reproducible by default with `SOURCE_DATE_EPOCH=0`,
+`KBUILD_BUILD_USER=builder` and `KBUILD_BUILD_HOST=kindle-oasis-build`:
+rootfs mtimes are normalized before `cpio --reproducible`,
+`CONFIG_INITRAMFS_SOURCE` is relative to the output directory, and mkimage
+receives the fixed epoch. Two fresh builds in different workspace paths with
+the same inputs and toolchain produced bit-identical `rootfs.cpio.gz` and
+`selector-uImage.bin`. Set `SOURCE_DATE_EPOCH` or `KBUILD_BUILD_*` to choose a
+different timestamp or build identity.
