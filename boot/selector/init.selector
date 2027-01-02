@@ -88,6 +88,42 @@ epdc_vcom_apply() {
 }
 epdc_vcom_apply || k "EPDC: VCOM calibration failed"
 
+# ---- PMIC charger configuration (stock KindleOS WHISKY values) ----------
+# A direct selector boot skips stock KindleOS, which normally programs the
+# MAX77696 charger. The PMIC power-on default leaves CHG_CNFG_04 CHG_CV_PRM
+# at index 14 (3.95V), so the battery stops around 63% (~3.99V measured)
+# even though the charger reports done/Full. Apply the stock WHISKY settings:
+# 133mA CC, 4.2V CV, 4.1V JEITA, 6h fast-charge timer, 20min/50mA top-off,
+# 500mA input limit, CHG DC low-power mode.
+pmic_charger_apply() {
+	C=0x3c
+	rc=0
+	i2cset -f -y 0 $C 0x15 0x0c || return 1
+	cfg() {
+		reg=$1; keep=$2; val=$3
+		old=$(i2cget -f -y 0 $C $reg 2>/dev/null) || return 1
+		new=$(( (old & keep) | val ))
+		i2cset -f -y 0 $C $reg "$new" || return 1
+		k "PMIC: CHG_CNFG reg $reg $old -> $new"
+	}
+	cfg 0x10 0xf8 0x02 || rc=1	# FCHGTIME = 6h
+	cfg 0x11 0xc0 0x04 || rc=1	# CHG_CC = 133mA (4 x 33.3mA)
+	cfg 0x12 0xc0 0x10 || rc=1	# TO_TIME=20min, TO_ITH=50mA
+	cfg 0x13 0xe0 0x16 || rc=1	# CHG_CV_PRM = 4.2V (index 22)
+	cfg 0x14 0xe0 0x12 || rc=1	# CHG_CV_JTA = 4.1V (index 18)
+	cfg 0x18 0x00 0x99 || rc=1	# CHGA_ICL + CHGINA_ILIM 500mA
+	cfg 0x1b 0x7f 0x80 || rc=1	# CHG_LPM = enabled
+	# Restart the charger state machine so a done state at the old 3.95V
+	# termination starts a fresh charge cycle.
+	i2cset -f -y 0 $C 0x0f 0x04 || rc=1
+	usleep 200000
+	i2cset -f -y 0 $C 0x0f 0x05 || rc=1
+	i2cset -f -y 0 $C 0x15 0x00 || rc=1
+	return $rc
+}
+pmic_charger_apply || k "PMIC: charger configuration FAILED"
+k "PMIC: charger: $(i2cget -f -y 0 0x3c 0x0c 2>/dev/null) $(i2cget -f -y 0 0x3c 0x13 2>/dev/null)"
+
 # ---- EPDC waveform setup (synchronous, before the menu) ----------------
 epdc_setup() {
 	u32() { od -An -tu4 -j"$2" -N4 "$1" | tr -d ' '; }

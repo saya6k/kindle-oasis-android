@@ -131,9 +131,11 @@ helper; it covers valid/corrupt/old markers, kernel-ID mismatches, swap
 size/header failures, path traversal/duplicate keys and the KindleOS choice
 branch. The boot menu also draws a brightness-style 10-cell segmented
 remaining-time bar over the blank strip above the separator: all ten filled
-cells are painted into the initial full-screen GC16 update, then one cell is
-cleared every 0.5 s with a small fast A2 partial update; if an update fails it
-logs the error and continues with the static menu image. `check-config.py` and `check-overlap.py` are build-time assertions,
+cells are painted pure black into the initial full-screen GC16 update, then
+one cell is cleared every 0.5 s with a small fast A2 partial update to pure
+white (A2 only drives black/white transitions); the last cell also clears
+before the timeout. If an update fails it logs the error and continues with
+the static menu image. `check-config.py` and `check-overlap.py` are build-time assertions,
 not unit tests. Device tests require the owner's hardware, rootfs and firmware;
 keep test-only init variants out of the production rootfs.
 
@@ -213,6 +215,11 @@ contains the device's memory contents: never copy or commit `hib.swap`,
 - Direct U-Boot boots of the 13.3 MB selector uImage showed a long wall-clock
   delay before kernel entry in testing; the cause is still open. See the
   design record's open items.
+- A direct selector boot skips stock KindleOS, so `init.selector` also applies
+  the stock WHISKY MAX77696 charger registers (4.2 V CV, 4.1 V JEITA, 133 mA
+  CC, 6 h fast timer, 20 min/50 mA top-off, 500 mA input limit, low-power
+  mode) and restarts the charge state machine; otherwise the PMIC default
+  3.95 V termination stops the battery near 63%.
 - The public rootfs has no Wi-Fi credentials or SSH keys. `init.selector` can
   use them only if you add your own to your local rootfs; otherwise the
   selector still boots Android 17/KindleOS but has no preinit Wi-Fi SSH path.

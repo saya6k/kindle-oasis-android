@@ -41,8 +41,13 @@
 #define BAR_X 201
 #define BAR_Y 1324
 #define MENU_BG 0xf2
-#define BAR_OUTLINE 0x10
-#define BAR_FILL 0x10
+/* The panel's A2 waveform is a 2-level black/white mode: use pure 0x00 and
+ * 0xff for pixels that A2 must drive, not the menu's near-black/near-white
+ * background grays (0x10/0xf2 quantize to 4-bit levels 1/15 and A2 skips the
+ * 1->15 transition). */
+#define BAR_OUTLINE 0x00
+#define BAR_FILL 0x00
+#define BAR_EMPTY 0xff
 #ifndef WAVEFORM_MODE_A2
 #define WAVEFORM_MODE_A2 6
 #endif
@@ -303,7 +308,7 @@ static void display_bar_cell(struct display *d, int i, int filled)
 
 	display_fill_rect(d, x, BAR_Y, BAR_CELL_W, BAR_CELL_H, BAR_OUTLINE);
 	display_fill_rect(d, x + 2, BAR_Y + 2, BAR_CELL_W - 4,
-			  BAR_CELL_H - 4, filled ? BAR_FILL : MENU_BG);
+			  BAR_CELL_H - 4, filled ? BAR_FILL : BAR_EMPTY);
 }
 
 /* Paint all 10 cells into the framebuffer before the initial full update. */
@@ -337,9 +342,14 @@ static int display_bar_clear_range(struct display *d, int first, int last)
 		display_bar_cell(d, i, 0);
 	x0 = BAR_X + first * (BAR_CELL_W + BAR_GAP);
 	x1 = BAR_X + last * (BAR_CELL_W + BAR_GAP) + BAR_CELL_W;
-	return display_update_rect(d, x0 - 2, BAR_Y - 2, x1 - x0 + 4,
-				   BAR_CELL_H + 4, WAVEFORM_MODE_A2,
-				   UPDATE_MODE_PARTIAL);
+	long long t0 = now_ms();
+	int rc = display_update_rect(d, x0 - 2, BAR_Y - 2, x1 - x0 + 4,
+				     BAR_CELL_H + 4, WAVEFORM_MODE_A2,
+				     UPDATE_MODE_PARTIAL);
+	sel_log("bar: clear %d..%d region=%d,%d %dx%d rc=%d %lldms",
+		first, last, x0 - 2, BAR_Y - 2, x1 - x0 + 4,
+		BAR_CELL_H + 4, rc, now_ms() - t0);
+	return rc;
 }
 
 static int read_last_choice(const char *path, char *raw, size_t rawsz)
@@ -496,6 +506,8 @@ int main(int argc, char **argv)
 		display_close(&disp);
 		return 2;
 	}
+	long long start = now_ms();
+	long long deadline = start + timeout_ms;
 
 	char tn[128], tp[64];
 	int evfd = open_touch(touch_dev, tn, sizeof(tn), tp, sizeof(tp));
@@ -511,22 +523,27 @@ int main(int argc, char **argv)
 	touch_reset(&ts, pressed);
 	sel_log("touch: initial pressed=%d", pressed);
 
-	long long deadline = now_ms() + timeout_ms;
-	long long start = now_ms();
+	/*
+	 * Clear one cell every timeout/10 ms, starting as soon as the touch
+	 * device is ready.  Each A2 update finishes in ~240 ms, so the first
+	 * visual clear lands near 0.5 s and the last near the 5 s deadline
+	 * without accumulating polling or update jitter.
+	 */
+	long long bar_start = now_ms();
+	long long bar_interval = timeout_ms / BAR_CELLS;
+	if (bar_interval < 1)
+		bar_interval = 1;
 	int show_bar = timeout_ms > 0;
 	int last_cells = timeout_ms > 0 ? BAR_CELLS : 0;
+	int bar_cleared = 0;
 	enum boot_choice choice = BOOT_CHOICE_NONE;
 	int by_touch = 0;
 	while (now_ms() < deadline) {
-		long long now = now_ms();
-		if (show_bar) {
-			long long remain = deadline - now;
-			int cells = 0;
-
-			if (remain > 0)
-				cells = (int)((remain * BAR_CELLS +
-					       timeout_ms - 1) / timeout_ms);
-			if (cells < last_cells && remain > 20) {
+		if (show_bar && bar_cleared < BAR_CELLS) {
+			long long target = bar_start +
+				(long long)bar_cleared * bar_interval;
+			if (now_ms() >= target) {
+				int cells = BAR_CELLS - bar_cleared - 1;
 				if (display_bar_clear_range(&disp, cells,
 							    last_cells - 1) < 0) {
 					sel_log("bar: update failed: %s; disabling bar",
@@ -534,19 +551,24 @@ int main(int argc, char **argv)
 					show_bar = 0;
 				} else {
 					last_cells = cells;
+					bar_cleared++;
 				}
-			} else if (cells > last_cells) {
-				last_cells = cells;
 			}
 		}
-		now = now_ms();
+		long long now = now_ms();
 		long long rem = deadline - now;
 		if (rem <= 0)
 			break;
+		if (show_bar && bar_cleared < BAR_CELLS) {
+			long long bar_wait = bar_start +
+				(long long)bar_cleared * bar_interval - now;
+			if (bar_wait < rem)
+				rem = bar_wait;
+		}
 		if (rem > 50)
 			rem = 50;
-		if (rem < 1)
-			rem = 1;
+		if (rem < 0)
+			rem = 0;
 		struct pollfd pfd;
 		pfd.fd = evfd;
 		pfd.events = POLLIN;

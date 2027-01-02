@@ -39,7 +39,7 @@ English: [DUALBOOT.en.md](DUALBOOT.en.md)
 - 강조 항목은 `/kus/boot-last`에서 읽습니다. 없음/읽기 실패/손상/알 수 없는 값은 Android 17로 처리합니다. 타이머는 첫 이미지 표시 후 5초입니다.
 - 터치 장치는 고정 이벤트 번호 대신 evdev 이름(`cyttsp4`)으로 찾습니다. 메뉴가 열릴 때 이미 눌린 터치는 놓을 때까지 무시해 이전 터치가 오선택을 일으키지 않게 합니다.
 - 새 접촉은 좌표가 포함된 첫 프레임에서 즉시 선택하며, 이미 강조된 항목도 즉시 확정합니다. 기존 접촉의 이동은 다시 선택하지 않습니다.
-- "5초 후 자동 부팅" 줄 아래에 조명 밝기 바처럼 10칸 세그먼트로 남은 5초를 표시합니다. 처음 전체 화면 GC16 갱신에 채워진 10칸을 포함하고, 0.5초마다 한 칸씩 빠른 A2 부분 EPDC 업데이트로 빈 칸(검정 외곽선)으로 바꿉니다. 업데이트가 실패하면 로그만 남기고 정적 메뉴 이미지로 계속 진행합니다.
+- "5초 후 자동 부팅" 줄 아래에 조명 밝기 바처럼 10칸 세그먼트로 남은 5초를 표시합니다. 처음 전체 화면 GC16 갱신에 순수 검정으로 채워진 10칸을 포함하고, 0.5초 간격으로 한 칸씩 빠른 A2 부분 EPDC 업데이트로 순수 흰색까지 지웁니다(이 패널의 A2 파형은 흑/백 전용이며, 마지막 칸도 5초 타임아웃 전에 지워집니다). 업데이트가 실패하면 로그만 남기고 정적 메뉴 이미지로 계속 진행합니다.
 - 결과는 `/tmp/boot-choice`에 원자적으로 기록됩니다. 메뉴 오류 시 비정상 종료하고 init이 KindleOS fallback을 수행합니다.
 
 ### U-Boot 환경 단계
@@ -104,12 +104,15 @@ KindleOS를 선택하면 마커와 `hib.swap`을 지운 뒤 순정으로 부팅�
 실기 최종 상태는 diag 슬롯의 선택기 readback 일치, `boot1` Stage C 환경, `boot0` 원본 해시 유지, IDME 임시 영역 0, `boot-last=android17`, Android 17 부팅과 SSH 접속 가능이었습니다. 초기 검증은 개발 기기의 로컬 preinit/디버그 rootfs와 로컬 Android 17 이미지로 수행했고, 공개 소스에서는 경로를 공개 레이아웃에 맞게 조정했습니다.
 
 직접 U-Boot 부팅에서 PMIC EPDC VCOM 값이 0으로 남아 패널이 흐려지는 문제도 확인해, selector init이 BYOD `/etc/epdc-vcom`을 읽어 VCOM 레벨을 기록하도록 수정했고 실기에서 순정 KindleOS와 같은 값이 설정되는 것을 확인했습니다.
+
+직접 selector 부팅은 순정 KindleOS가 하는 충전기 레지스터 설정도 건너뜁니다. 6.12 충전기 드라이버는 `CHG_CNFG_04`(`CHG_CV_PRM`)를 PMIC 기본값인 index 14(3.95 V)로 남겨 두어 충전기가 done/Full을 보고해도 배터리가 63% 부근에서 멈췄습니다. selector init이 이제 순정 WHISKY 충전기 레지스터(4.2 V CV, 4.1 V JEITA, 133 mA CC, 6시간 fast-charge timer, 20분/50 mA top-off, 500 mA 입력 제한, low-power mode)를 적용하고 충전 상태 머신을 재시작합니다. 실기에서 배터리는 63%에서 100%까지 충전됐습니다.
+
 공개 저장소의 `boot/selector/` 소스와 로컬 전용 입력으로 다시 빌드한 이미지로도 같은 절차를 실기에서 재현했습니다. `device-tools.sh`로 백업·diag 슬롯 기록·readback 검증·Stage A 일회성 부팅·KindleOS 복귀·Stage C 최종 부팅을 수행했고, `boot-last=kindleos` 경로로 KindleOS 선택과 재진입도 확인했습니다. 각 단계에서 `boot0` 원본 해시 유지, IDME 임시 영역 0, `boot1` 환경 해시 일치, Android 17 부팅과 Wi-Fi SSH 접속을 확인했습니다.
 
 ### 최대 절전 검증 결과 (2027-01-02)
 
-최종 selector `290284b8197a2dfa46505863d0276a9a20d8e5b2c5886b0cb4f6be75df8bb494`
-(13,822,257 bytes), rootfs `92b0ae2a6f26a0b805db8ede78bab796a2edc809a14cb97a253319f35f65fe37`를
+최종 selector `b923422a8d396c25ade72b76fabc2097c70e6776f92a80f9abab800406548fae`
+(13,822,737 bytes), rootfs `b1cd3b22a6f081128a7c4f3769dea5a7d14b63ded4bae3bea2425ecd77b26ef5`를
 서로 다른 두 클린 작업 경로에서 빌드해 동일 해시를 확인했습니다. 호스트 메뉴/최대
 절전 테스트, 57개 심볼 설정 게이트, Stage A 일회성 부팅, Stage C 최종 부팅이 모두
 통과했고 VCOM은 `0x64=0x1c`, `0xb4=0x01`로 유지됐습니다.
@@ -119,11 +122,20 @@ KindleOS를 선택하면 마커와 `hib.swap`을 지운 뒤 순정으로 부팅�
 | 마커/헤더 검증, 커널 ID 불일치, 구버전/손상 마커, 스왑 크기/헤더 오류, KindleOS 선택 분기 | 호스트 테스트 통과 (`tests/test_bootmenu.c`, `tests/test_hib.sh`) |
 | Stage A 일회성 최종 이미지 | Android 17 부팅, boot0 원본, env-A, IDME 임시 영역 0, boot-last `android17` |
 | Stage C 최종 상태 | env-C, diag 슬롯 해시 일치, boot0 원본, IDME 임시 영역 0 |
+| 충전 설정 복원 | 순정 WHISKY CV/충전기 레지스터 적용 및 상태 머신 재시작으로 배터리 63%→100% 충전; selector 로그에서 매 부팅마다 PMIC 기본값이 덮어써지는 것 확인, 최종 상태 100% top-off |
+| 10칸 카운트다운 바 | 초기 GC16 프레임에 순수 검정 10칸 표시; A2 부분 소거 10회를 500 ms 간격으로 발행(각 235~272 ms), 마지막 칸도 5초 타임아웃 전에 완료 |
 | 최대 절전 resume(`duet-hib hibernate reboot`) | 복원 전 proof 파일 유지; selector가 `hib.swap`을 dm-linear로 매핑하고 마커/FAT 정리 후 resume; 헬퍼가 dm/스왑/마커 제거, EPDC 전체 갱신, `2198000.mmc` power-cycle 및 Android Wi-Fi(설정된 네트워크) 재연결; SSH 복구; 부트 해시 유지 |
 | resume 성능/상태 | CPU 996 MHz, governor ondemand, busfreq enabled, 복원된 Android 반응 정상(사용자 확인) |
 | 이미지가 있는 상태에서 KindleOS 선택 | 메뉴에서 KindleOS 선택 후 마커/스왑 폐기, 순정 부팅(`bootmode main`, 임시 영역 0), 다음 Android 부팅은 proof 파일 없는 cold boot |
 | resume 실패 fallback | 실기에서 강제 실패 시 커널 오류 로그 후 dm 매핑 제거, 마커/스왑 폐기, Android cold boot로 진행해 부트 루프 없음 |
 | 실제 `hibernate shutdown` + 전원 버튼 | 전원 꺼짐 확인 후 전원 인가, selector 메뉴 5초 후 resume으로 proof 복원, Android Wi-Fi/SSH 복구, 해시 유지 |
+
+충전기/카운트다운 바 수정 후 최종 selector로도 최대 절전 경로(`duet-hib
+hibernate reboot`)를 다시 검증했습니다. 256 MiB FAT 스왑 파일을 dm-linear로
+매핑해 저장된 Android 이미지를 resume하고 dm 매핑/스왑/마커를 정리한 뒤 EPDC
+전체 갱신, SDIO 호스트 power-cycle, Android Wi-Fi/SSH 복구까지 완료했습니다.
+부트 해시, VCOM, 100% 배터리 상태는 그대로였고 FAT 상태 로그는 `duet-hib
+discard`로 제거했습니다.
 
 최대 절전 이미지는 약 192 MB를 약 0.26초에 읽었고, resume 후 체감 지연은 주로
 EPDC 전체 갱신(~1초), Wi-Fi 호스트 재초기화/Android 재연결(~10~24초), 기존의
@@ -220,6 +232,7 @@ resume/폐기 후 제거되어 최종 상태에 남아 있지 않았고, `boot-l
 6. **직접 부팅에서는 EPDC VCOM 캘리브레이션이 빠집니다.** 기존 handoff 경로는 KindleOS가 PMIC에 설정해 둔 VCOM 전압을 이어받지만, U-Boot에서 selector를 직접 부팅하면 PMIC VCOM 코드가 0으로 남아 화면이 흐려집니다. selector init은 BYOD `/etc/epdc-vcom`(stock KindleOS의 `max77696-vcom` regulator microvolts ÷ 9985, 0..511)을 읽어 EPDVCOM(0x64)/EPDVCOMR(0xb4 bit0)을 기록해야 합니다. 이 값은 기기별 데이터이므로 공개 저장소에 넣지 않습니다.
 7. **최대 절전은 같은 커널과 dm-linear 매핑이 필요합니다.** 마커에 selector 커널의 release+version을 기록하므로 다른 커널(예: 순정 핸드오프 런처로 부팅한 Android)에서 만든 이미지는 거부됩니다. FAT 스왑 파일은 루프 장치가 아니라 raw user 파티션 위의 dm-linear로 매핑해야 하고, `/sys/power/resume` 전에 FAT를 unmount해야 합니다. 쓰기/복원 커널을 일치시키고 긴 resume 중 watchdog 리셋을 막기 위해 강제 cmdline에 `hibernate=nocompress`와 `imx2_wdt.timeout=128`을 유지합니다.
 8. **FAT 스왑 파일 크기를 읽어서 재지 마세요.** busybox `wc -c < hib.swap`은 256 MiB 파일 전체를 읽어 page cache에 넣고, 새 resume 부팅에서 남은 메모리가 부족해 `swsusp` 이미지 로드가 `-ENOMEM`으로 실패합니다. 헬퍼는 `stat -c %s`를 사용합니다. 또한 `/sys/power/resume` 전에 Wi-Fi 하드웨어/펌웨어를 초기화하고 resume 후 전체 EPDC 업데이트를 요청해야 하며, 그렇지 않으면 복원된 Android가 실행 중이어도 화면이 메뉴에 멈추고 SSH가 끊깁니다.
+9. **직접 selector 부팅에서는 충전기 설정도 복원해야 합니다.** 순정 KindleOS는 MAX77696 충전기를 설정합니다(WHISKY/Oasis 1: 133 mA CC, 4.2 V CV, 4.1 V JEITA, 6시간 fast-charge timer, 20분/50 mA top-off, 500 mA input limit, CHG low-power mode). PMIC 전원 기본값은 CHG_CV_PRM이 index 14(3.95 V)로 남아 충전기가 done/Full을 보고해도 배터리가 63% 부근(실측 약 3.99 V)에서 멈춥니다. selector init이 메뉴 전에 순정 충전기 레지스터를 기록하고 충전 상태 머신을 재시작합니다. 이는 기기별 캘리브레이션이 아닌 보드 공통 설정입니다.
 
 ## 후속 항목
 

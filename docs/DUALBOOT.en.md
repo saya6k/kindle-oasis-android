@@ -81,10 +81,11 @@ selector uImage cannot be loaded.
 - A new contact selects on the first frame with coordinates, including the
   already highlighted item; moving an existing contact does not select again.
 - A brightness-style 10-cell segmented bar below the "5초 후 자동 부팅" line
-  shows the remaining five seconds: ten filled cells are part of the initial
-  full-screen GC16 update, then one cell becomes an outlined empty cell every
-  0.5 s via a small fast A2 partial update; an update error is logged and the
-  menu continues with the static image.
+  shows the remaining five seconds: ten filled pure-black cells are part of the
+  initial full-screen GC16 update, then one cell is cleared every 0.5 s via a
+  small fast A2 partial update to pure white (the panel's A2 waveform is a
+  black/white mode; the last cell also clears before the timeout). An update
+  error is logged and the menu continues with the static image.
 - The choice is written atomically to `/tmp/boot-choice`; a menu error exits
   nonzero and init takes the KindleOS fallback path.
 
@@ -162,6 +163,15 @@ A direct U-Boot boot also left the PMIC EPDC VCOM level at 0 and made the
 panel look faded. Selector init now reads the BYOD `/etc/epdc-vcom` and
 programs the VCOM level; on the device it matched the value set by stock
 KindleOS.
+
+A direct selector boot also skips stock KindleOS's charger register setup.
+The 6.12 charger driver left `CHG_CNFG_04` (`CHG_CV_PRM`) at the PMIC default
+index 14 (3.95 V), so the battery stopped near 63% although the charger
+reported done/Full. Selector init now applies the stock WHISKY charger
+registers (4.2 V CV, 4.1 V JEITA, 133 mA CC, 6 h fast-charge timer, 20 min /
+50 mA top-off, 500 mA input limit and low-power mode) and restarts the
+charger state machine. On the device the battery rose from 63% to 100%.
+
 The same procedure was reproduced on the device with an image rebuilt from the
 public `boot/selector/` sources and local private inputs. `device-tools.sh`
 performed backup, diag-slot write and readback verification, the one-shot
@@ -172,9 +182,9 @@ hash, Android 17 boot and Wi-Fi SSH connectivity.
 
 ### Hibernation verification (2027-01-02)
 
-Final selector `290284b8197a2dfa46505863d0276a9a20d8e5b2c5886b0cb4f6be75df8bb494`
-(13,822,257 bytes) and rootfs
-`92b0ae2a6f26a0b805db8ede78bab796a2edc809a14cb97a253319f35f65fe37` were
+Final selector `b923422a8d396c25ade72b76fabc2097c70e6776f92a80f9abab800406548fae`
+(13,822,737 bytes) and rootfs
+`b1cd3b22a6f081128a7c4f3769dea5a7d14b63ded4bae3bea2425ecd77b26ef5` were
 rebuilt from two different clean work paths with identical hashes. The host
 menu and hibernation tests, the 57-symbol config gate, Stage A one-shot and
 Stage C final boot all passed; VCOM remained `0x64=0x1c`, `0xb4=0x01`.
@@ -184,11 +194,20 @@ Stage C final boot all passed; VCOM remained `0x64=0x1c`, `0xb4=0x01`.
 | marker/header validation, kernel-ID mismatch, old/corrupt marker, swap size/header errors, KindleOS choice | host tests passed (`tests/test_bootmenu.c`, `tests/test_hib.sh`) |
 | Stage A one-shot final image | Android 17 booted; boot0 original, env-A, IDME temp zero, boot-last `android17` |
 | Stage C final state | env-C, diag/slot hash match, boot0 original, IDME temp zero |
+| charger recovery | applying stock WHISKY CV/charger registers and restarting the state machine raised the battery from 63% to 100%; selector logs show the PMIC defaults rewritten on each boot, final state 100% top-off |
+| segmented countdown bar | all ten pure-black cells painted in the initial GC16 frame; ten A2 partial clears issued at 500 ms intervals (235–272 ms each), last cell completed before the 5 s timeout |
 | hibernation resume (`duet-hib hibernate reboot`) | restored proof file survived; selector mapped `hib.swap` via dm-linear, cleared marker/FAT, resumed; helper removed dm mapping/swap/marker, refreshed EPDC, power-cycled `2198000.mmc` and reconnected Android Wi-Fi to the configured network; SSH recovered; boot hashes unchanged |
 | resume performance/state | CPU 996 MHz, governor ondemand, busfreq enabled; restored Android responsive (user-confirmed) |
 | KindleOS selection with armed image | menu chose KindleOS, discarded marker/swap, booted stock (`bootmode main`, temp zero); next Android boot was cold (no proof file) |
 | resume failure fallback | on-device forced failure logged the kernel error, removed dm mapping, discarded marker/swap and cold-booted Android without a boot loop |
 | real `hibernate shutdown` + power button | device powered off, powered on, selector menu 5 s -> resume restored proof; Android Wi-Fi/SSH recovered with the same hashes |
+
+After the charger and countdown-bar fixes, the final selector was re-verified
+through the hibernation path (`duet-hib hibernate reboot`): it mapped the
+256 MiB FAT swap file via dm-linear, resumed the saved Android image, cleaned
+up the dm mapping/swap/marker, refreshed the EPDC, power-cycled the SDIO host
+and recovered Android Wi-Fi/SSH. Boot hashes, VCOM and the 100% battery state
+were unchanged; the FAT status log was removed with `duet-hib discard`.
 
 The hibernation image read takes about 0.26 s for ~192 MB; the visible delay
 after resume is mostly EPDC refresh (~1 s), Wi-Fi host reset/Android reconnect
@@ -325,6 +344,7 @@ v17.0.0 release has no such credentials.
 6. **A direct boot misses the EPDC VCOM calibration.** The old handoff path inherits the PMIC VCOM voltage that KindleOS programmed, but booting the selector directly from U-Boot leaves the PMIC VCOM code at 0 and the panel looks faded. Selector init must read the BYOD `/etc/epdc-vcom` (the stock KindleOS `max77696-vcom` regulator microvolts divided by 9985, 0..511) and program EPDVCOM (0x64) and EPDVCOMR (0xb4 bit 0). This value is device-specific and is not part of the public tree.
 7. **Hibernation needs the matching kernel and a dm-linear swap mapping.** The marker stores the selector kernel's release+version; an image written under another kernel (for example an Android boot started through the stock handoff launcher) is rejected. The FAT swap file must be mapped with dm-linear over the raw user partition, not a loop device, and the FAT must be unmounted before `/sys/power/resume` runs. The selector keeps `hibernate=nocompress` and `imx2_wdt.timeout=128` in the forced cmdline so the write and resume kernels match and the watchdog cannot reset during a long resume.
 8. **Do not read the FAT swap file to measure it.** Busybox `wc -c < hib.swap` reads the whole 256 MiB file into the page cache; on a fresh resume boot that leaves too little free memory and `swsusp` image loading fails with `-ENOMEM`. The helpers use `stat -c %s` instead. Also initialize Wi-Fi hardware/firmware before `/sys/power/resume` and request a full EPDC update after resume, otherwise the restored Android can run while the panel still shows the menu and SSH is unreachable.
+9. **A direct selector boot must also restore the charger configuration.** Stock KindleOS programs the MAX77696 charger (WHISKY/Oasis 1: 133 mA CC, 4.2 V CV, 4.1 V JEITA, 6 h fast-charge timer, 20 min/50 mA top-off, 500 mA input limit, CHG low-power mode). The PMIC power-on default leaves CHG_CV_PRM at index 14 (3.95 V), so the battery stops near 63% (~3.99 V measured) even though the charger reports done/Full. Selector init now applies the stock charger registers and restarts the charge state machine before the menu; this is device-independent board configuration, not calibration data.
 
 ## Open items
 
