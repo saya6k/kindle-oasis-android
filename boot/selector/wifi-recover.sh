@@ -35,6 +35,53 @@ old_ip=$(ip -4 addr show wlan0 2>/dev/null | awk '/inet /{print $2; exit}')
 old_gw=$(ip route 2>/dev/null | awk '/^default/{print $3; exit}')
 log "start old_ip=${old_ip:-none} old_gw=${old_gw:-none}"
 
+A="chroot /proc/1/root /system/bin"
+HAS_ANDROID_WIFI=
+[ -x /proc/1/root/system/bin/cmd ] && HAS_ANDROID_WIFI=1
+
+wifi_state() {
+	$A/cmd wifi status 2>/dev/null | sed -n '1p' | tr -d '\r'
+}
+
+wait_wifi_disabled() {
+	n=0
+	while [ $n -lt 15 ]; do
+		st=$(wifi_state)
+		case "$st" in
+		*disabled*) return 0 ;;
+		esac
+		sleep 1
+		n=$((n + 1))
+	done
+	return 1
+}
+
+wait_ip() {
+	n=0
+	while [ $n -lt 30 ]; do
+		if ip -4 addr show wlan0 2>/dev/null | grep -q 'inet '; then
+			return 0
+		fi
+		sleep 1
+		n=$((n + 1))
+	done
+	return 1
+}
+
+verify_scan() {
+	n=0
+	while [ $n -lt 6 ]; do
+		$A/cmd wifi start-scan >> "$LOG" 2>&1 || true
+		sleep 2
+		if $A/cmd wifi list-scan-results 2>/dev/null |
+			grep -qE '^[[:space:]]+[0-9a-fA-F][0-9a-fA-F]:[0-9a-fA-F][0-9a-fA-F]:'; then
+			return 0
+		fi
+		n=$((n + 1))
+	done
+	return 1
+}
+
 cleanup() {
 	if [ -f /tmp/wifi-fat-mounted ]; then
 		sync
@@ -68,6 +115,20 @@ cp "$FW/brcmfmac43430-sdio.txt" "$FW_TXT" 2>/dev/null || true
 ln -sf brcmfmac43430-sdio.bin "$FW_BIN" 2>/dev/null ||
 	cp "$FW/brcmfmac43430-sdio.bin" "$FW_BIN" 2>/dev/null || true
 log "firmware names prepared (mac=${MAC:-none})"
+
+# Let Android release the restored netdev before the SDIO host (and its
+# wlan0) disappears.  Doing this after the power-cycle leaves the restored
+# wificond/wpa_supplicant/framework holding a stale interface and can require
+# a manual Wi-Fi toggle before scans work again.
+if [ -n "$HAS_ANDROID_WIFI" ]; then
+	log "disabling Android Wi-Fi before SDIO power-cycle"
+	$A/cmd wifi set-wifi-enabled disabled >> "$LOG" 2>&1 || true
+	if wait_wifi_disabled; then
+		log "Android Wi-Fi disabled"
+	else
+		log "Android Wi-Fi disable wait timed out (status: $(wifi_state))"
+	fi
+fi
 
 if [ -e "$HOSTDRV/unbind" ] && [ -d "/sys/bus/platform/devices/$HOSTDEV" ]; then
 	log "power-cycling $HOSTDEV"
@@ -118,25 +179,39 @@ fi
 [ -z "$MAC" ] || ip link set wlan0 address "$MAC" >> "$LOG" 2>&1 || true
 ip link set wlan0 up >> "$LOG" 2>&1 || true
 
-# First let Android reconnect on the new netdev.
-if [ -x /proc/1/root/system/bin/cmd ]; then
-	A="chroot /proc/1/root /system/bin"
-	log "toggling Android Wi-Fi"
-	$A/cmd wifi set-wifi-enabled disabled >> "$LOG" 2>&1 || true
-	sleep 2
+# Bring Android's Wi-Fi stack back up on the freshly rebound netdev.
+if [ -n "$HAS_ANDROID_WIFI" ]; then
+	log "enabling Android Wi-Fi after SDIO rebind"
 	$A/cmd wifi set-wifi-enabled enabled >> "$LOG" 2>&1 || true
 fi
 
-n=0
-while [ $n -lt 20 ]; do
-	if ip -4 addr show wlan0 2>/dev/null | grep -q 'inet '; then
-		log "android wifi up: $(ip -4 addr show wlan0 2>/dev/null |
-			awk '/inet /{print $2; exit}')"
-		break
+if wait_ip; then
+	log "android wifi up: $(ip -4 addr show wlan0 2>/dev/null |
+		awk '/inet /{print $2; exit}')"
+	if [ -n "$HAS_ANDROID_WIFI" ]; then
+		if verify_scan; then
+			log "android wifi scan ok"
+		else
+			log "android wifi scan failed; retrying Android Wi-Fi toggle"
+			$A/cmd wifi set-wifi-enabled disabled >> "$LOG" 2>&1 || true
+			wait_wifi_disabled || true
+			$A/cmd wifi set-wifi-enabled enabled >> "$LOG" 2>&1 || true
+			if wait_ip; then
+				log "android wifi up after retry: $(ip -4 addr show wlan0 2>/dev/null |
+					awk '/inet /{print $2; exit}')"
+				if verify_scan; then
+					log "android wifi scan ok after retry"
+				else
+					log "android wifi scan failed after retry"
+				fi
+			else
+				log "android wifi retry got no address"
+			fi
+		fi
 	fi
-	sleep 1
-	n=$((n + 1))
-done
+else
+	log "android wifi did not get an address within 30s"
+fi
 
 if ! ip -4 addr show wlan0 2>/dev/null | grep -q 'inet '; then
 	if [ ! -s /etc/wpa.conf ] || [ ! -x /usr/bin/wpa_supplicant ]; then

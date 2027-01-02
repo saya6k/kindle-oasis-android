@@ -75,10 +75,15 @@ KindleOS를 선택하면 마커와 `hib.swap`을 지운 뒤 순정으로 부팅�
   상태와 SSH를 유지하고 dm 장치를 `/sys/power/resume`에 기록합니다.
 - resume이 성공하면 복원된 Android 태스크가 이어서 dm 매핑·스왑 파일·wake
   lock을 정리하고 `hib-refresh`로 전체 EPDC 업데이트를 요청해 selector 메뉴
-  대신 복원된 framebuffer를 화면에 표시합니다. 이어서 `wifi-recover`가
-  `2198000.mmc` SDIO 호스트(sdhci-esdhc-imx)를 power-cycle하고 Android
-  Wi-Fi를 재설정해 네트워크/SSH를 복구합니다(Android가 재연결하지 않으면
-  preinit wpa_supplicant로 fallback). resume 호출이 반환되면 selector init이
+  대신 복원된 framebuffer를 화면에 표시합니다. 이어서 `wifi-recover`가 먼저
+  Android Wi-Fi를 비활성화해 복원 시점의 netdev를 해제한 뒤 `2198000.mmc`
+  SDIO 호스트(sdhci-esdhc-imx)를 power-cycle하고 정확한 펌웨어 이름을 제공,
+  Android Wi-Fi를 다시 켜서 주소를 기다리고 스캔이 BSSID를 반환하는지
+  확인합니다(스캔 실패 시 Android Wi-Fi 토글 1회 재시도). 그래도 Android가
+  재연결하지 않을 때만 preinit wpa_supplicant로 fallback합니다. 전원 차단
+  전에 비활성화하지 않으면 복원된 wificond/wpa_supplicant/framework가 사라진
+  netdev를 붙잡아 수동 Wi-Fi 토글 전까지 스캔이 동작하지 않을 수 있습니다.
+  resume 호출이 반환되면 selector init이
   매핑을 제거하고 마커/스왑 파일을 폐기한 뒤 일반 Android cold boot로
   이어갑니다. 잘못된 마커, 커널
   불일치, 파일 부재, 헤더 손상도 같은 방식으로 거부됩니다.
@@ -111,8 +116,8 @@ KindleOS를 선택하면 마커와 `hib.swap`을 지운 뒤 순정으로 부팅�
 
 ### 최대 절전 검증 결과 (2027-01-02)
 
-최종 selector `b923422a8d396c25ade72b76fabc2097c70e6776f92a80f9abab800406548fae`
-(13,822,737 bytes), rootfs `b1cd3b22a6f081128a7c4f3769dea5a7d14b63ded4bae3bea2425ecd77b26ef5`를
+최종 selector `e9bf844a4e8bd03c2c531012924e1b4184298842c661410017c51bcef4cd1e7a`
+(13,822,601 bytes), rootfs `ac67079ad082784d8a5c2bbfa0db95fe56e6351c7e2c155dbf047d3d84ca77a3`를
 서로 다른 두 클린 작업 경로에서 빌드해 동일 해시를 확인했습니다. 호스트 메뉴/최대
 절전 테스트, 57개 심볼 설정 게이트, Stage A 일회성 부팅, Stage C 최종 부팅이 모두
 통과했고 VCOM은 `0x64=0x1c`, `0xb4=0x01`로 유지됐습니다.
@@ -124,22 +129,26 @@ KindleOS를 선택하면 마커와 `hib.swap`을 지운 뒤 순정으로 부팅�
 | Stage C 최종 상태 | env-C, diag 슬롯 해시 일치, boot0 원본, IDME 임시 영역 0 |
 | 충전 설정 복원 | 순정 WHISKY CV/충전기 레지스터 적용 및 상태 머신 재시작으로 배터리 63%→100% 충전; selector 로그에서 매 부팅마다 PMIC 기본값이 덮어써지는 것 확인, 최종 상태 100% top-off |
 | 10칸 카운트다운 바 | 초기 GC16 프레임에 순수 검정 10칸 표시; A2 부분 소거 10회를 500 ms 간격으로 발행(각 235~272 ms), 마지막 칸도 5초 타임아웃 전에 완료 |
-| 최대 절전 resume(`duet-hib hibernate reboot`) | 복원 전 proof 파일 유지; selector가 `hib.swap`을 dm-linear로 매핑하고 마커/FAT 정리 후 resume; 헬퍼가 dm/스왑/마커 제거, EPDC 전체 갱신, `2198000.mmc` power-cycle 및 Android Wi-Fi(설정된 네트워크) 재연결; SSH 복구; 부트 해시 유지 |
+| 최대 절전 resume(`duet-hib hibernate reboot`) | 복원 전 proof 파일 유지; selector가 `hib.swap`을 dm-linear로 매핑하고 마커/FAT 정리 후 resume; 헬퍼가 dm/스왑/마커 제거, EPDC 전체 갱신, Android Wi-Fi 비활성화 후 `2198000.mmc` power-cycle, Wi-Fi 재활성화·재연결 및 스캔 결과 검증, SSH 복구; 부트 해시 유지 |
+| Wi-Fi 복구 순서(최종 selector) | resume 로그: SDIO power-cycle 전에 Android Wi-Fi 비활성화 확인, `2198000.mmc` rebind 성공(0.9초), Android Wi-Fi 재활성화, 주소 획득, `cmd wifi start-scan`이 BSSID 반환(`android wifi scan ok`), resume 후 약 46초에 cleanup 완료; proof 파일 유지, 수동 Wi-Fi 토글 불필요, 부트 해시·VCOM·배터리 유지 |
 | resume 성능/상태 | CPU 996 MHz, governor ondemand, busfreq enabled, 복원된 Android 반응 정상(사용자 확인) |
 | 이미지가 있는 상태에서 KindleOS 선택 | 메뉴에서 KindleOS 선택 후 마커/스왑 폐기, 순정 부팅(`bootmode main`, 임시 영역 0), 다음 Android 부팅은 proof 파일 없는 cold boot |
 | resume 실패 fallback | 실기에서 강제 실패 시 커널 오류 로그 후 dm 매핑 제거, 마커/스왑 폐기, Android cold boot로 진행해 부트 루프 없음 |
 | 실제 `hibernate shutdown` + 전원 버튼 | 전원 꺼짐 확인 후 전원 인가, selector 메뉴 5초 후 resume으로 proof 복원, Android Wi-Fi/SSH 복구, 해시 유지 |
 
-충전기/카운트다운 바 수정 후 최종 selector로도 최대 절전 경로(`duet-hib
-hibernate reboot`)를 다시 검증했습니다. 256 MiB FAT 스왑 파일을 dm-linear로
-매핑해 저장된 Android 이미지를 resume하고 dm 매핑/스왑/마커를 정리한 뒤 EPDC
-전체 갱신, SDIO 호스트 power-cycle, Android Wi-Fi/SSH 복구까지 완료했습니다.
-부트 해시, VCOM, 100% 배터리 상태는 그대로였고 FAT 상태 로그는 `duet-hib
-discard`로 제거했습니다.
+충전기·카운트다운 바·Wi-Fi 복구 수정 후 selector를 Stage A 일회성 부팅,
+Stock KindleOS 복귀, Stage C 최종 부팅과 최대 절전 경로(`duet-hib hibernate
+reboot`)로 다시 검증했습니다. 256 MiB FAT 스왑 파일을 dm-linear로 매핑해
+저장된 Android 이미지를 resume하고 dm 매핑/스왑/마커를 정리한 뒤 EPDC 전체
+갱신, SDIO 호스트 power-cycle 전 Android Wi-Fi 비활성화, Wi-Fi 재활성화와
+스캔 결과 검증까지 완료했습니다. proof 파일이 유지됐고 수동 Wi-Fi 토글 없이
+SSH가 복구됐으며 부트 해시·VCOM·배터리 상태는 그대로였고 FAT 상태 로그는
+`duet-hib discard`로 제거했습니다.
 
 최대 절전 이미지는 약 192 MB를 약 0.26초에 읽었고, resume 후 체감 지연은 주로
-EPDC 전체 갱신(~1초), Wi-Fi 호스트 재초기화/Android 재연결(~10~24초), 기존의
-selector 직접 부팅 wall-clock 지연입니다. 256 MiB `hib.swap`과 `hib-state` 마커는
+EPDC 전체 갱신(~1초), 안전한 Wi-Fi 호스트 재초기화·재활성화 및 스캔 검증(~39초,
+최종 검증에서 cleanup 완료까지 약 46초), 기존의 selector 직접 부팅 wall-clock
+지연입니다. 256 MiB `hib.swap`과 `hib-state` 마커는
 resume/폐기 후 제거되어 최종 상태에 남아 있지 않았고, `boot-last=android17`과
 `/mnt/us/duet-boot-backup`의 원본 매니페스트도 다시 확인했습니다.
 

@@ -126,10 +126,15 @@ FAT; KindleOS selection removes the marker and `hib.swap` and boots stock.
 - A successful resume returns into the restored Android task, which removes
   the dm mapping, swap file and wake lock, runs `hib-refresh` for a full EPDC
   update so the restored framebuffer replaces the selector menu on the panel,
-  and runs `wifi-recover` to power-cycle the `2198000.mmc` SDIO host
-  (sdhci-esdhc-imx), reset Android Wi-Fi and bring back network/SSH (falling
-  back to preinit wpa_supplicant if Android does not reconnect). A failed
-  resume returns to selector init, which
+  and runs `wifi-recover`. It disables Android Wi-Fi and waits for the release
+  first, then power-cycles the `2198000.mmc` SDIO host (sdhci-esdhc-imx),
+  provides the exact firmware names, re-enables Android Wi-Fi, waits for an
+  address, and verifies a scan returns BSSIDs (retrying the Android Wi-Fi
+  toggle once if needed), falling back to preinit wpa_supplicant only if
+  Android does not reconnect. Disabling before the power-cycle avoids leaving
+  the restored wificond/wpa_supplicant/framework attached to a netdev that
+  vanished underneath it, which otherwise can require a manual Wi-Fi toggle
+  before scans work. A failed resume returns to selector init, which
   removes the mapping, discards marker/swap and continues a normal cold
   Android boot. Invalid markers, kernel mismatches, missing files and bad
   headers are rejected the same way.
@@ -182,9 +187,9 @@ hash, Android 17 boot and Wi-Fi SSH connectivity.
 
 ### Hibernation verification (2027-01-02)
 
-Final selector `b923422a8d396c25ade72b76fabc2097c70e6776f92a80f9abab800406548fae`
-(13,822,737 bytes) and rootfs
-`b1cd3b22a6f081128a7c4f3769dea5a7d14b63ded4bae3bea2425ecd77b26ef5` were
+Final selector `e9bf844a4e8bd03c2c531012924e1b4184298842c661410017c51bcef4cd1e7a`
+(13,822,601 bytes) and rootfs
+`ac67079ad082784d8a5c2bbfa0db95fe56e6351c7e2c155dbf047d3d84ca77a3` were
 rebuilt from two different clean work paths with identical hashes. The host
 menu and hibernation tests, the 57-symbol config gate, Stage A one-shot and
 Stage C final boot all passed; VCOM remained `0x64=0x1c`, `0xb4=0x01`.
@@ -196,22 +201,27 @@ Stage C final boot all passed; VCOM remained `0x64=0x1c`, `0xb4=0x01`.
 | Stage C final state | env-C, diag/slot hash match, boot0 original, IDME temp zero |
 | charger recovery | applying stock WHISKY CV/charger registers and restarting the state machine raised the battery from 63% to 100%; selector logs show the PMIC defaults rewritten on each boot, final state 100% top-off |
 | segmented countdown bar | all ten pure-black cells painted in the initial GC16 frame; ten A2 partial clears issued at 500 ms intervals (235–272 ms each), last cell completed before the 5 s timeout |
-| hibernation resume (`duet-hib hibernate reboot`) | restored proof file survived; selector mapped `hib.swap` via dm-linear, cleared marker/FAT, resumed; helper removed dm mapping/swap/marker, refreshed EPDC, power-cycled `2198000.mmc` and reconnected Android Wi-Fi to the configured network; SSH recovered; boot hashes unchanged |
+| hibernation resume (`duet-hib hibernate reboot`) | restored proof file survived; selector mapped `hib.swap` via dm-linear, cleared marker/FAT, resumed; helper removed dm mapping/swap/marker, refreshed EPDC, disabled Android Wi-Fi before power-cycling `2198000.mmc`, re-enabled and reconnected Android Wi-Fi, verified scan results, and recovered SSH; boot hashes unchanged |
+| Wi-Fi recovery ordering (final selector) | resume log: Android Wi-Fi disabled before the SDIO power-cycle, `2198000.mmc` rebound (0.9 s), Android Wi-Fi re-enabled, address recovered, `cmd wifi start-scan` returned BSSIDs (`android wifi scan ok`), cleanup complete ~46 s after resume; proof preserved, no manual toggle needed, boot hashes/VCOM/battery unchanged |
 | resume performance/state | CPU 996 MHz, governor ondemand, busfreq enabled; restored Android responsive (user-confirmed) |
 | KindleOS selection with armed image | menu chose KindleOS, discarded marker/swap, booted stock (`bootmode main`, temp zero); next Android boot was cold (no proof file) |
 | resume failure fallback | on-device forced failure logged the kernel error, removed dm mapping, discarded marker/swap and cold-booted Android without a boot loop |
 | real `hibernate shutdown` + power button | device powered off, powered on, selector menu 5 s -> resume restored proof; Android Wi-Fi/SSH recovered with the same hashes |
 
-After the charger and countdown-bar fixes, the final selector was re-verified
-through the hibernation path (`duet-hib hibernate reboot`): it mapped the
-256 MiB FAT swap file via dm-linear, resumed the saved Android image, cleaned
-up the dm mapping/swap/marker, refreshed the EPDC, power-cycled the SDIO host
-and recovered Android Wi-Fi/SSH. Boot hashes, VCOM and the 100% battery state
-were unchanged; the FAT status log was removed with `duet-hib discard`.
+After the charger, countdown-bar and Wi-Fi recovery fixes, the selector was
+re-verified through Stage A one-shot, Stock KindleOS return, Stage C final boot
+and the hibernation path (`duet-hib hibernate reboot`): it mapped the 256 MiB
+FAT swap file via dm-linear, resumed the saved Android image, cleaned up the dm
+mapping/swap/marker, refreshed the EPDC, disabled Android Wi-Fi before
+power-cycling the SDIO host, re-enabled Android Wi-Fi and verified scan results.
+The proof file survived, SSH recovered without a manual toggle, and boot
+hashes/VCOM/battery state were unchanged; the FAT status log was removed with
+`duet-hib discard`.
 
 The hibernation image read takes about 0.26 s for ~192 MB; the visible delay
-after resume is mostly EPDC refresh (~1 s), Wi-Fi host reset/Android reconnect
-(~10-24 s), and the pre-existing selector direct-boot wall-clock delay. The
+after resume is mostly EPDC refresh (~1 s), safe Wi-Fi host reset/re-enable and
+scan verification (~39 s; ~46 s to cleanup complete in the final run), and the
+pre-existing selector direct-boot wall-clock delay. The
 256 MiB `hib.swap` and `hib-state` marker are removed after resume/discard and
 were absent in the final state; `boot-last=android17` and the original
 `/mnt/us/duet-boot-backup` manifest were also re-verified.

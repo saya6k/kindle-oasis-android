@@ -22,7 +22,7 @@ recovery.
 | `hib-lib.sh` | shared shell functions for the hibernation marker parser/writer, kernel ID and swap header checks |
 | `hibmap.c` | `hibmap`: dm-linear mapping of the FAT swap file for hibernation (no loop device) plus swap-header validation/removal |
 | `hib-refresh.c` | `hib-refresh`: requests a full EPDC update after resume so the restored framebuffer replaces the selector menu on the panel |
-| `wifi-recover.sh` | `wifi-recover`: power-cycles the `2198000.mmc` SDIO host after resume, resets Android Wi-Fi (or falls back to preinit wpa_supplicant) and saves a FAT recovery log |
+| `wifi-recover.sh` | `wifi-recover`: disables Android Wi-Fi before power-cycling and rebinding the `2198000.mmc` SDIO host after resume, re-enables/reconnects Android Wi-Fi, verifies scanning (one retry), or falls back to preinit wpa_supplicant, and saves a FAT recovery log |
 | `duet-hib.sh` | `duet-hib`: root/SSH test helper that creates the swap file/marker and triggers swsusp; cleans up, refreshes the EPDC and recovers Wi-Fi after resume or on failure |
 | `bootmenu.c`, `bootmenu_logic.c`, `bootmenu_logic.h` | static EPDC/framebuffer menu with evdev touch input and timeout |
 | `idme-tools.c` | `idme-set-bootmode` and `idme-clear-update` (also built for stock 3.0.35) |
@@ -174,10 +174,14 @@ writes the dm device to `/sys/power/resume`. A successful resume never returns
 to selector init; the restored Android task continues after its original
 hibernation write, cleans up the mapping, swap file and wake lock, calls
 `hib-refresh` for one full EPDC update so the restored framebuffer replaces
-the selector menu on the panel, and runs `wifi-recover` to power-cycle the
-`2198000.mmc` SDIO host, provide the exact firmware names and reset Android
-Wi-Fi/SSH after the reboot (falling back to preinit wpa_supplicant if Android
-does not reconnect). If the resume call returns, selector init removes the
+the selector menu on the panel, and runs `wifi-recover`: it first lets Android
+disable Wi-Fi/release the restored netdev, then power-cycles the `2198000.mmc`
+SDIO host, provides the exact firmware names, re-enables Android Wi-Fi, waits
+for an address, and verifies that Android scanning returns BSSIDs (retrying the
+Android Wi-Fi toggle once if scanning fails), falling back to preinit
+wpa_supplicant only if Android does not reconnect. Disabling first avoids
+leaving the restored framework/wificond attached to a netdev that disappeared
+under it. If the resume call returns, selector init removes the
 mapping, discards the marker/swap file and falls through to a normal cold
 Android 17 boot. Any malformed marker, kernel mismatch, missing
 swap file or bad header is rejected the same way, so no stale image can cause
