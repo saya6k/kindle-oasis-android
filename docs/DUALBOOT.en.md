@@ -187,12 +187,24 @@ hash, Android 17 boot and Wi-Fi SSH connectivity.
 
 ### Hibernation verification (2027-01-02)
 
-Final selector `e9bf844a4e8bd03c2c531012924e1b4184298842c661410017c51bcef4cd1e7a`
-(13,822,601 bytes) and rootfs
-`ac67079ad082784d8a5c2bbfa0db95fe56e6351c7e2c155dbf047d3d84ca77a3` were
-rebuilt from two different clean work paths with identical hashes. The host
-menu and hibernation tests, the 57-symbol config gate, Stage A one-shot and
-Stage C final boot all passed; VCOM remained `0x64=0x1c`, `0xb4=0x01`.
+Final selector `ff908dbb4dff17e0b0bd8788aeee60f619c051781869c14bfe1f2d96e17cece3`
+(13,818,905 bytes) and rootfs
+`2bf7c2cbc6e9213aabfc16976a24ec3b62d010ba9bccf723f2aedb6a49f50944` were built
+twice from the same inputs with identical hashes. The host menu and hibernation
+tests, the 57-symbol config gate, Stage A one-shot, Stage C final boot and
+hibernation resume all passed; VCOM remained `0x64=0x1c`, `0xb4=0x01`.
+
+Selector init writes `0` to `/sys/devices/platform/soc/soc:busfreq/enable` during
+boot (keeping the clocks high) and writes `1` back after `sys.boot_completed` to
+restore normal low-power behaviour. This avoids the imx6sl GPT clocksource
+running at the 12 MHz busfreq-low clock while the kernel assumes the 66 MHz boot
+rate, which made kernel/Android time (sleeps, the 5 s menu countdown, bootanim)
+run several times slow. On the Oasis 1, cold boot dropped from trigger→launcher
+292–327 s to 171–173 s and trigger→`sys.boot_completed` 320–348 s to
+188.5–191.0 s; the 5 s menu countdown now takes about 5 s (`SEL: BOOT: busfreq
+hold/restored` logs). The time distortion returns once the default low mode is
+restored after boot, so a permanent fix still needs a timer/clock-tree kernel
+patch.
 
 | Check | Result |
 |---|---|

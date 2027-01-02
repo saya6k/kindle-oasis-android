@@ -116,11 +116,22 @@ KindleOS를 선택하면 마커와 `hib.swap`을 지운 뒤 순정으로 부팅�
 
 ### 최대 절전 검증 결과 (2027-01-02)
 
-최종 selector `e9bf844a4e8bd03c2c531012924e1b4184298842c661410017c51bcef4cd1e7a`
-(13,822,601 bytes), rootfs `ac67079ad082784d8a5c2bbfa0db95fe56e6351c7e2c155dbf047d3d84ca77a3`를
-서로 다른 두 클린 작업 경로에서 빌드해 동일 해시를 확인했습니다. 호스트 메뉴/최대
-절전 테스트, 57개 심볼 설정 게이트, Stage A 일회성 부팅, Stage C 최종 부팅이 모두
-통과했고 VCOM은 `0x64=0x1c`, `0xb4=0x01`로 유지됐습니다.
+최종 selector `ff908dbb4dff17e0b0bd8788aeee60f619c051781869c14bfe1f2d96e17cece3`
+(13,818,905 bytes), rootfs `2bf7c2cbc6e9213aabfc16976a24ec3b62d010ba9bccf723f2aedb6a49f50944`를
+동일 입력으로 두 번 빌드해 동일 해시를 확인했습니다. 호스트 메뉴/최대 절전 테스트,
+57개 심볼 설정 게이트, Stage A 일회성 부팅, Stage C 최종 부팅과 최대 절전 resume이
+모두 통과했고 VCOM은 `0x64=0x1c`, `0xb4=0x01`로 유지됐습니다.
+
+selector init은 부팅 중 `/sys/devices/platform/soc/soc:busfreq/enable`에 `0`을 써서
+imx6sl busfreq low mode를 막고(clock high 유지), `sys.boot_completed` 후 `1`로 되돌려
+기본 절전 동작으로 복귀합니다. 이 커널의 GPT clocksource가 부팅 시 고정한 66 MHz와
+busfreq low mode의 실제 clock(12 MHz)이 어긋나 커널/Android 시간(sleep, 5초 메뉴
+카운트다운, bootanim)이 몇 배로 늘어지는 문제를 피하기 위한 것입니다. Oasis 1 실측
+콜드부팅은 trigger→launcher 292~327초에서 171~173초, trigger→`sys.boot_completed`
+320~348초에서 188.5~191.0초로 줄었고, 5초 메뉴 카운트다운도 실제 약 5초가 됐습니다
+(`SEL: BOOT: busfreq hold/restored` 로그). 부팅 후 기본 low mode로 돌아가면 커널
+시간 왜곡은 다시 나타나므로, 근본 수정은 timer/clock-tree 커널 패치로 별도 진행해야
+합니다.
 
 | 검증 | 결과 |
 |---|---|

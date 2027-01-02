@@ -38,6 +38,28 @@ fi
 
 # <<< SELECTOR_EARLY_ARM
 
+# ---- Boot clock: keep busfreq high until Android boot completes --------
+# The GPT clocksource/clockevent rate is fixed at boot (perclk 66 MHz), but
+# imx6sl busfreq low mode lowers periph so GPT actually runs at 12 MHz. That
+# makes kernel/Android time (sleeps, menu countdown, bootanim) run ~5x slow
+# while low mode is active. Disable busfreq scaling for the boot (this also
+# raises the clocks immediately) and re-enable it once sys.boot_completed is
+# set so normal low-power behaviour returns after boot.
+BUS_EN=/sys/devices/platform/soc/soc:busfreq/enable
+boot_busfreq_hold() {
+	if [ -w "$BUS_EN" ]; then
+		echo 0 > "$BUS_EN" 2>/dev/null || true
+	fi
+	k "BOOT: busfreq hold: enable=$(cat $BUS_EN 2>/dev/null) clocks=$(awk '$1=="periph"||$1=="ahb"||$1=="ipg"||$1=="perclk"||$1=="gpt"||$1=="gpt_serial"{printf "%s=%s ",$1,$5}' /sys/kernel/debug/clk/clk_summary 2>/dev/null)"
+}
+boot_busfreq_restore() {
+	if [ -w "$BUS_EN" ]; then
+		echo 1 > "$BUS_EN" 2>/dev/null || true
+	fi
+	k "BOOT: busfreq restored: enable=$(cat $BUS_EN 2>/dev/null)"
+}
+boot_busfreq_hold
+
 # ---- PMIC restore (only from the exact stock suspend leftovers) --------
 restore() {
 	before=$(i2cget -f -y 0 0x3c $1 2>&1)
@@ -530,6 +552,7 @@ done ) </dev/null >/dev/null 2>&1 &
 # are managed by Android (or by a site-specific hook added locally).
 ( C="chroot /proc/1/root /system/bin"
   until [ "$($C/getprop sys.boot_completed)" = 1 ]; do sleep 10; done
+  boot_busfreq_restore
   for i in $(seq 1 30); do
     [ "$($C/settings get global stay_on_while_plugged_in)" = 7 ] && break
     $C/settings put global stay_on_while_plugged_in 7; sleep 5
